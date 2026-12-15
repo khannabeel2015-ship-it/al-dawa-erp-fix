@@ -1,0 +1,6 @@
+{
+  "name": "Al-Dawa Medicos POS & ERP",
+  "description": "Offline-first Retail Pharmacy Point of Sale and Enterprise Resource Planning system for Al-Dawa Medicos, Karachi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

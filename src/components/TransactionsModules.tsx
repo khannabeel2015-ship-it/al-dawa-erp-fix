@@ -1,0 +1,1041 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
+import { apiFetch, formatPkr, toPaisas } from '../lib/api';
+import type {
+  AppSettings,
+  Medicine,
+  MedicineBatch,
+  NavSectionId,
+  Purchase,
+  PurchaseReturn,
+  Sale,
+  SalesReturn,
+  SellingUnit,
+  Supplier,
+} from '../types';
+import { ReceiptModal } from './ReceiptModal';
+
+interface TransactionsModulesProps {
+  mode: 'purchases' | 'sales-history';
+  initialSubTab?: string;
+  settings: AppSettings;
+  selectedSaleId: number | null;
+  onSelectSale: (id: number) => void;
+  onNavigateMode: (mode: NavSectionId, subTab?: string) => void;
+}
+
+export function TransactionsModules({
+  mode,
+  initialSubTab,
+  settings,
+  selectedSaleId,
+  onSelectSale,
+  onNavigateMode,
+}: TransactionsModulesProps) {
+  const [purchaseTab, setPurchaseTab] = useState<'LIST' | 'RETURNS'>('LIST');
+  const [salesTab, setSalesTab] = useState<'HISTORY' | 'DETAILS' | 'RETURNS'>('HISTORY');
+
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [saleDetail, setSaleDetail] = useState<Sale | null>(null);
+  const [salesReturns, setSalesReturns] = useState<SalesReturn[]>([]);
+  const [purchaseReturns, setPurchaseReturns] = useState<PurchaseReturn[]>([]);
+  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [batches, setBatches] = useState<MedicineBatch[]>([]);
+  const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  // New Purchase modal state
+  const [showNewPurchase, setShowNewPurchase] = useState(false);
+  const [purSupplierId, setPurSupplierId] = useState('');
+  const [purSuppInv, setPurSuppInv] = useState('');
+  const [purDate, setPurDate] = useState(new Date().toISOString().slice(0, 10));
+  const [purPayMethod, setPurPayMethod] = useState<'CASH' | 'BANK' | 'CREDIT'>('CASH');
+  const [purPaidRupees, setPurPaidRupees] = useState('');
+  const [purItems, setPurItems] = useState<
+    Array<{
+      medicineId: string;
+      batchNumber: string;
+      expiryDate: string;
+      unit: SellingUnit;
+      qty: string;
+      unitCostRupees: string;
+    }>
+  >([]);
+
+  // Sales Return state
+  const [retSaleId, setRetSaleId] = useState<string>('');
+  const [retSaleData, setRetSaleData] = useState<Sale | null>(null);
+  const [retQtys, setRetQtys] = useState<Record<number, string>>({});
+  const [retReason, setRetReason] = useState('');
+  const [retMethod, setRetMethod] = useState<'CASH' | 'BANK' | 'CUSTOMER_CREDIT'>('CASH');
+
+  // Purchase Return state
+  const [prSupplierId, setPrSupplierId] = useState('');
+  const [prBatchId, setPrBatchId] = useState('');
+  const [prUnit, setPrUnit] = useState<SellingUnit>('BOX');
+  const [prQty, setPrQty] = useState('1');
+  const [prRefundRupees, setPrRefundRupees] = useState('0');
+  const [prReason, setPrReason] = useState('');
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const purchaseFormRef = useRef<HTMLFormElement>(null);
+
+  const loadData = async () => {
+    const [pList, sList, srList, prList, meds, supps, bats] = await Promise.all([
+      apiFetch<Purchase[]>('/api/purchases'),
+      apiFetch<Sale[]>('/api/sales'),
+      apiFetch<SalesReturn[]>('/api/sales-returns'),
+      apiFetch<PurchaseReturn[]>('/api/purchase-returns'),
+      apiFetch<Medicine[]>('/api/medicines'),
+      apiFetch<Supplier[]>('/api/suppliers'),
+      apiFetch<MedicineBatch[]>('/api/batches'),
+    ]);
+    setPurchases(pList);
+    setSales(sList);
+    setSalesReturns(srList);
+    setPurchaseReturns(prList);
+    setMedicines(meds);
+    setSuppliers(supps);
+    setBatches(bats);
+
+    if (!purSupplierId && supps.length > 0) setPurSupplierId(String(supps[0].id));
+    if (!prSupplierId && supps.length > 0) setPrSupplierId(String(supps[0].id));
+    if (!prBatchId && bats.length > 0) setPrBatchId(String(bats[0].id));
+    if (purItems.length === 0 && meds.length > 0) {
+      setPurItems([
+        {
+          medicineId: String(meds[0].id),
+          batchNumber: `B-${Date.now().toString().slice(-4)}`,
+          expiryDate: '2028-06-30',
+          unit: 'BOX',
+          qty: '5',
+          unitCostRupees: (meds[0].purchasePricePaisas / 100).toString(),
+        },
+      ]);
+    }
+
+    const detailId = selectedSaleId || sList[0]?.id;
+    if (detailId) {
+      const d = await apiFetch<Sale>(`/api/sales/${detailId}`);
+      setSaleDetail(d);
+      if (!retSaleId) {
+        setRetSaleId(String(detailId));
+        setRetSaleData(d);
+      }
+    }
+  };
+
+  useEffect(() => {
+    void loadData();
+  }, [mode, selectedSaleId]);
+
+  useEffect(() => {
+    if (mode === 'purchases') {
+      if (initialSubTab === 'NEW') {
+        setPurchaseTab('LIST');
+        setShowNewPurchase(true);
+      } else if (initialSubTab === 'RETURNS') {
+        setPurchaseTab('RETURNS');
+      } else {
+        setPurchaseTab('LIST');
+      }
+    } else if (mode === 'sales-history') {
+      if (initialSubTab === 'DETAILS' || initialSubTab === 'RETURNS' || initialSubTab === 'HISTORY') {
+        setSalesTab(initialSubTab);
+      } else {
+        setSalesTab('HISTORY');
+      }
+    }
+  }, [mode, initialSubTab]);
+
+  // Keyboard shortcuts: Ctrl+F search, Ctrl+N new purchase, Ctrl+S submit purchase, Esc close modal
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'n' && mode === 'purchases') {
+        e.preventDefault();
+        setShowNewPurchase(true);
+      } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
+        e.preventDefault();
+        purchaseFormRef.current?.requestSubmit();
+      } else if (e.key === 'Escape') {
+        if (showNewPurchase) setShowNewPurchase(false);
+        if (receiptSale) setReceiptSale(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const handleLoadReturnInvoice = async (sid: string) => {
+    setRetSaleId(sid);
+    if (!sid) return;
+    const d = await apiFetch<Sale>(`/api/sales/${sid}`);
+    setRetSaleData(d);
+    setRetQtys({});
+  };
+
+  const handleCreatePurchase = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    try {
+      const payload = {
+        supplierId: Number(purSupplierId),
+        supplierInvoiceNo: purSuppInv,
+        purchaseDate: purDate,
+        paymentMethod: purPayMethod,
+        paidPaisas: purPayMethod === 'CREDIT' ? 0 : toPaisas(purPaidRupees),
+        items: purItems.map((it) => ({
+          medicineId: Number(it.medicineId),
+          batchNumber: it.batchNumber,
+          expiryDate: it.expiryDate,
+          unit: it.unit,
+          qty: Number(it.qty),
+          unitCostPaisas: toPaisas(it.unitCostRupees),
+        })),
+      };
+      const res = await apiFetch<{ purchaseNo: string }>('/api/purchases', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setMsg(`Saved purchase ${res.purchaseNo} and updated stock & supplier balance.`);
+      setShowNewPurchase(false);
+      await loadData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const handleProcessSaleReturn = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!retSaleData) return;
+    setErr('');
+    const items = Object.entries(retQtys)
+      .map(([saleItemId, qtyStr]) => ({
+        saleItemId: Number(saleItemId),
+        returnQtyBase: parseInt(qtyStr, 10) || 0,
+      }))
+      .filter((x) => x.returnQtyBase > 0);
+    try {
+      const res = await apiFetch<{ returnNo: string }>(`/api/sales/${retSaleData.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({ items, reason: retReason, paymentMethod: retMethod }),
+      });
+      setMsg(`Saved sale return ${res.returnNo}. Returned stock restored to batch.`);
+      setRetQtys({});
+      setRetReason('');
+      await loadData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const handleProcessPurchaseReturn = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    try {
+      const res = await apiFetch<{ returnNo: string }>('/api/purchase-returns', {
+        method: 'POST',
+        body: JSON.stringify({
+          supplierId: Number(prSupplierId),
+          batchId: Number(prBatchId),
+          unit: prUnit,
+          qty: Number(prQty),
+          refundReceivedPaisas: toPaisas(prRefundRupees),
+          reason: prReason,
+        }),
+      });
+      setMsg(`Saved purchase return ${res.returnNo}.`);
+      setPrReason('');
+      await loadData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const filteredPurchases = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return purchases;
+    return purchases.filter(
+      (p) =>
+        p.purchaseNo.toLowerCase().includes(q) ||
+        p.supplierName.toLowerCase().includes(q) ||
+        p.supplierInvoiceNo.toLowerCase().includes(q)
+    );
+  }, [purchases, searchQuery]);
+
+  const filteredSales = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sales;
+    return sales.filter(
+      (s) =>
+        s.invoiceNo.toLowerCase().includes(q) ||
+        s.customerName.toLowerCase().includes(q) ||
+        s.customerPhone.toLowerCase().includes(q)
+    );
+  }, [sales, searchQuery]);
+
+  const purComputedTotal = purItems.reduce((acc, it) => acc + (Number(it.qty) || 0) * toPaisas(it.unitCostRupees), 0);
+
+  return (
+    <div className="space-y-4">
+      {(msg || err) && (
+        <div
+          className={`px-4 py-2.5 rounded border text-xs font-medium ${
+            err ? 'bg-red-50 border-red-200 text-red-700' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          {err || msg}
+        </div>
+      )}
+
+      {/* Sub-Navigation Tabs */}
+      {mode === 'purchases' && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-1.5 flex flex-wrap gap-1">
+          <button
+            type="button"
+            onClick={() => setPurchaseTab('LIST')}
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+              purchaseTab === 'LIST' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+            }`}
+          >
+            Purchase Bills
+          </button>
+          <button
+            type="button"
+            onClick={() => setPurchaseTab('RETURNS')}
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+              purchaseTab === 'RETURNS' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+            }`}
+          >
+            Purchase Returns
+          </button>
+        </div>
+      )}
+
+      {mode === 'sales-history' && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-1.5 flex flex-wrap gap-1">
+          {([
+            { id: 'HISTORY', label: 'All Sales Bills' },
+            { id: 'DETAILS', label: 'Invoice Details' },
+            { id: 'RETURNS', label: 'Sales Returns (Refunds)' },
+          ] as const).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSalesTab(t.id)}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+                salesTab === t.id ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* PURCHASE HISTORY */}
+      {mode === 'purchases' && purchaseTab === 'LIST' && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-[#172B4D]">Purchases &amp; Stock Receiving</h2>
+              <p className="text-xs text-[#64748B]">Receive boxes/strips from suppliers and create new expiry batches (Ctrl+N)</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search bill # or supplier (Ctrl+F)..."
+                  className="pl-8 pr-3 py-1.5 text-xs border border-[#E2E8F0] rounded w-56"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewPurchase(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New Purchase (Ctrl+N)
+              </button>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                <tr>
+                  <th className="text-left font-semibold px-4 py-2.5">Bill #</th>
+                  <th className="text-left font-semibold px-3 py-2.5">Supplier</th>
+                  <th className="text-left font-semibold px-3 py-2.5">Supplier Invoice</th>
+                  <th className="text-left font-semibold px-3 py-2.5">Date</th>
+                  <th className="text-right font-semibold px-3 py-2.5">Total</th>
+                  <th className="text-right font-semibold px-3 py-2.5">Paid</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Supplier Due</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {filteredPurchases.map((p) => (
+                  <tr key={p.id} className="hover:bg-[#F3F5F9]/60">
+                    <td className="px-4 py-2.5 font-mono font-semibold text-[#172B4D]">{p.purchaseNo}</td>
+                    <td className="px-3 py-2.5 text-[#172B4D]">{p.supplierName}</td>
+                    <td className="px-3 py-2.5 font-mono text-[#64748B]">{p.supplierInvoiceNo || '-'}</td>
+                    <td className="px-3 py-2.5 font-mono text-[#64748B]">{p.purchaseDate}</td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">{formatPkr(p.totalPaisas)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#16A34A]">{formatPkr(p.paidPaisas)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#D97706]">
+                      {formatPkr(p.outstandingPaisas)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* PURCHASE RETURNS */}
+      {mode === 'purchases' && purchaseTab === 'RETURNS' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <form onSubmit={handleProcessPurchaseReturn} className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3 h-fit">
+            <h2 className="text-sm font-bold text-[#172B4D]">Return Stock to Supplier</h2>
+            <div>
+              <label className="block text-xs font-medium text-[#172B4D] mb-1">Supplier</label>
+              <select
+                value={prSupplierId}
+                onChange={(e) => setPrSupplierId(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
+              >
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#172B4D] mb-1">Batch to Return</label>
+              <select
+                value={prBatchId}
+                onChange={(e) => setPrBatchId(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
+              >
+                {batches
+                  .filter((b) => b.qtyBase > 0)
+                  .map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.medicineName} · {b.batchNumber} (Exp {b.expiryDate} · {b.qtyBase} tabs)
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-xs font-medium text-[#172B4D] mb-1">Unit</label>
+                <select
+                  value={prUnit}
+                  onChange={(e) => setPrUnit(e.target.value as SellingUnit)}
+                  className="w-full px-2 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
+                >
+                  <option value="BOX">Box</option>
+                  <option value="STRIP">Strip</option>
+                  <option value="TABLET">Tablet</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#172B4D] mb-1">Qty</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={prQty}
+                  onChange={(e) => setPrQty(e.target.value)}
+                  className="w-full px-2 py-2 text-xs font-mono border border-[#E2E8F0] rounded"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#172B4D] mb-1">Cash Refund</label>
+                <input
+                  type="number"
+                  value={prRefundRupees}
+                  onChange={(e) => setPrRefundRupees(e.target.value)}
+                  className="w-full px-2 py-2 text-xs font-mono border border-[#E2E8F0] rounded"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#172B4D] mb-1">Reason</label>
+              <input
+                value={prReason}
+                onChange={(e) => setPrReason(e.target.value)}
+                placeholder="Near-expiry or damaged supplier stock"
+                className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full py-2 px-4 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
+            >
+              Save Purchase Return
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#E2E8F0]">
+              <h3 className="text-sm font-bold text-[#172B4D]">Purchase Return History</h3>
+            </div>
+            <table className="w-full text-xs">
+              <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                <tr>
+                  <th className="text-left px-3 py-2">Return #</th>
+                  <th className="text-left px-3 py-2">Supplier</th>
+                  <th className="text-left px-3 py-2">Date</th>
+                  <th className="text-right px-3 py-2">Total</th>
+                  <th className="text-right px-3 py-2">Cash Refund</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {purchaseReturns.map((pr) => (
+                  <tr key={pr.id}>
+                    <td className="px-3 py-2 font-mono font-semibold">{pr.returnNo}</td>
+                    <td className="px-3 py-2">{pr.supplierName}</td>
+                    <td className="px-3 py-2 font-mono text-[#64748B]">{pr.returnDate}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">{formatPkr(pr.totalPaisas)}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#16A34A]">
+                      {formatPkr(pr.refundReceivedPaisas)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* SALES HISTORY */}
+      {mode === 'sales-history' && salesTab === 'HISTORY' && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-[#172B4D]">Sales History</h2>
+              <p className="text-xs text-[#64748B]">Inspect invoices, reprint thermal receipts, or process patient returns</p>
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search invoice # or customer (Ctrl+F)..."
+                className="pl-8 pr-3 py-1.5 text-xs border border-[#E2E8F0] rounded w-60"
+              />
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                <tr>
+                  <th className="text-left font-semibold px-4 py-2.5">Invoice #</th>
+                  <th className="text-left font-semibold px-3 py-2.5">Customer</th>
+                  <th className="text-left font-semibold px-3 py-2.5">Date</th>
+                  <th className="text-right font-semibold px-3 py-2.5">Total</th>
+                  <th className="text-right font-semibold px-3 py-2.5">Paid</th>
+                  <th className="text-right font-semibold px-3 py-2.5">Customer Due</th>
+                  <th className="text-left font-semibold px-3 py-2.5">Status</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {filteredSales.map((s) => (
+                  <tr
+                    key={s.id}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        onSelectSale(s.id);
+                        setSalesTab('DETAILS');
+                      }
+                    }}
+                    className="hover:bg-[#F3F5F9]/60"
+                  >
+                    <td className="px-4 py-2.5 font-mono font-semibold text-[#3978D5]">{s.invoiceNo}</td>
+                    <td className="px-3 py-2.5 text-[#172B4D]">{s.customerName}</td>
+                    <td className="px-3 py-2.5 font-mono text-[#64748B]">{s.saleDate}</td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">{formatPkr(s.grandTotalPaisas)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#16A34A]">{formatPkr(s.paidPaisas)}</td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#D97706]">{formatPkr(s.creditPaisas)}</td>
+                    <td className="px-3 py-2.5 font-medium">{s.status}</td>
+                    <td className="px-4 py-2.5 text-right space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectSale(s.id);
+                          setSalesTab('DETAILS');
+                        }}
+                        className="inline-flex items-center gap-1 text-[#3978D5] hover:underline cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Details
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const full = await apiFetch<Sale>(`/api/sales/${s.id}`);
+                          setReceiptSale(full);
+                        }}
+                        className="inline-flex items-center gap-1 text-[#172B4D] hover:underline cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Reprint
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* SALES DETAILS */}
+      {mode === 'sales-history' && salesTab === 'DETAILS' && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+            <div>
+              <h2 className="text-base font-bold text-[#172B4D]">
+                Invoice Details {saleDetail ? `· ${saleDetail.invoiceNo}` : ''}
+              </h2>
+              {saleDetail && (
+                <p className="text-xs text-[#64748B]">
+                  {saleDetail.customerName} · {saleDetail.saleDate} · Cashier: {saleDetail.cashierName} · Status: {saleDetail.status}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={saleDetail?.id || ''}
+                onChange={(e) => onSelectSale(Number(e.target.value))}
+                className="px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded bg-white"
+              >
+                {sales.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.invoiceNo} — {s.customerName}
+                  </option>
+                ))}
+              </select>
+              {saleDetail && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptSale(saleDetail)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#3978D5] rounded cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Print Receipt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRetSaleId(String(saleDetail.id));
+                      setRetSaleData(saleDetail);
+                      setSalesTab('RETURNS');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#E2E8F0] rounded text-[#172B4D] hover:bg-[#F3F5F9] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Return Items
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {saleDetail && (
+            <>
+              <table className="w-full text-xs">
+                <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                  <tr>
+                    <th className="text-left font-semibold px-3 py-2">Medicine</th>
+                    <th className="text-left font-semibold px-3 py-2">Unit</th>
+                    <th className="text-right font-semibold px-3 py-2">Qty</th>
+                    <th className="text-right font-semibold px-3 py-2">Tablets</th>
+                    <th className="text-right font-semibold px-3 py-2">Returned Tabs</th>
+                    <th className="text-right font-semibold px-3 py-2">Rate</th>
+                    <th className="text-right font-semibold px-3 py-2">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {(saleDetail.items || []).map((it) => (
+                    <tr key={it.id}>
+                      <td className="px-3 py-2 font-semibold text-[#172B4D]">{it.medicineName}</td>
+                      <td className="px-3 py-2">{it.unit}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{it.qty}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{it.qtyBase}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#D97706]">{it.returnedQtyBase}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{formatPkr(it.unitPricePaisas)}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">{formatPkr(it.lineTotalPaisas)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-3 border-t border-[#E2E8F0] text-xs">
+                <div>
+                  <div className="text-[#64748B]">Subtotal</div>
+                  <div className="font-mono font-semibold text-[#172B4D]">{formatPkr(saleDetail.subtotalPaisas)}</div>
+                </div>
+                <div>
+                  <div className="text-[#64748B]">Discount ({saleDetail.discountPercent}%)</div>
+                  <div className="font-mono font-semibold text-[#D97706]">{formatPkr(saleDetail.discountPaisas)}</div>
+                </div>
+                <div>
+                  <div className="text-[#64748B]">Grand Total</div>
+                  <div className="font-mono font-bold text-[#172B4D]">{formatPkr(saleDetail.grandTotalPaisas)}</div>
+                </div>
+                <div>
+                  <div className="text-[#64748B]">Paid / Customer Due</div>
+                  <div className="font-mono font-semibold text-[#16A34A]">
+                    {formatPkr(saleDetail.paidPaisas)} / {formatPkr(saleDetail.creditPaisas)}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* SALES RETURNS */}
+      {mode === 'sales-history' && salesTab === 'RETURNS' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <form onSubmit={handleProcessSaleReturn} className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3">
+            <h2 className="text-sm font-bold text-[#172B4D]">Process Sale Return</h2>
+            <div>
+              <label className="block text-xs font-medium text-[#172B4D] mb-1">Original Invoice</label>
+              <select
+                value={retSaleId}
+                onChange={(e) => void handleLoadReturnInvoice(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
+              >
+                {sales.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.invoiceNo} · {s.customerName} ({formatPkr(s.grandTotalPaisas)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {retSaleData && (
+              <div className="border border-[#E2E8F0] rounded overflow-hidden">
+                <table className="w-full text-xs">
+                  <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                    <tr>
+                      <th className="text-left px-3 py-2">Medicine</th>
+                      <th className="text-right px-2 py-2">Sold Tabs</th>
+                      <th className="text-right px-2 py-2">Returned</th>
+                      <th className="text-right px-3 py-2">Return Qty (Tabs)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {(retSaleData.items || []).map((it) => {
+                      const avail = it.qtyBase - it.returnedQtyBase;
+                      return (
+                        <tr key={it.id}>
+                          <td className="px-3 py-2 font-medium">{it.medicineName}</td>
+                          <td className="px-2 py-2 text-right font-mono">{it.qtyBase}</td>
+                          <td className="px-2 py-2 text-right font-mono">{it.returnedQtyBase}</td>
+                          <td className="px-3 py-2 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              max={avail}
+                              value={retQtys[it.id] || '0'}
+                              onChange={(e) => setRetQtys({ ...retQtys, [it.id]: e.target.value })}
+                              className="w-20 text-right px-2 py-1 font-mono border border-[#E2E8F0] rounded"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#172B4D] mb-1">Refund Method</label>
+                <select
+                  value={retMethod}
+                  onChange={(e) => setRetMethod(e.target.value as 'CASH' | 'BANK' | 'CUSTOMER_CREDIT')}
+                  className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
+                >
+                  <option value="CASH">Cash Refund</option>
+                  <option value="BANK">Bank Refund</option>
+                  <option value="CUSTOMER_CREDIT">Credit Customer Account</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#172B4D] mb-1">Reason</label>
+                <input
+                  value={retReason}
+                  onChange={(e) => setRetReason(e.target.value)}
+                  placeholder="Customer return reason"
+                  className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded"
+                  required
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2 px-4 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
+            >
+              Confirm Sale Return &amp; Restore Stock
+            </button>
+          </form>
+
+          <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#E2E8F0]">
+              <h3 className="text-sm font-bold text-[#172B4D]">Sales Return History</h3>
+            </div>
+            <table className="w-full text-xs">
+              <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                <tr>
+                  <th className="text-left px-3 py-2">Return #</th>
+                  <th className="text-left px-3 py-2">Invoice</th>
+                  <th className="text-left px-3 py-2">Customer</th>
+                  <th className="text-right px-3 py-2">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {salesReturns.map((sr) => (
+                  <tr key={sr.id}>
+                    <td className="px-3 py-2 font-mono font-semibold text-[#172B4D]">{sr.returnNo}</td>
+                    <td className="px-3 py-2 font-mono text-[#3978D5]">{sr.invoiceNo}</td>
+                    <td className="px-3 py-2">{sr.customerName}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">{formatPkr(sr.totalPaisas)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* NEW PURCHASE MODAL */}
+      {showNewPurchase && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#172B4D]/45 p-4">
+          <form
+            ref={purchaseFormRef}
+            onSubmit={handleCreatePurchase}
+            className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col"
+          >
+            <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#172B4D]">New Supplier Purchase Bill</h3>
+              <button type="button" onClick={() => setShowNewPurchase(false)} className="text-xs text-[#64748B] cursor-pointer">
+                Close (Esc)
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Supplier</label>
+                  <select
+                    autoFocus
+                    value={purSupplierId}
+                    onChange={(e) => setPurSupplierId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                  >
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Supplier Invoice #</label>
+                  <input
+                    value={purSuppInv}
+                    onChange={(e) => setPurSuppInv(e.target.value)}
+                    className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Purchase Date</label>
+                  <input
+                    type="date"
+                    value={purDate}
+                    onChange={(e) => setPurDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Payment Method</label>
+                  <select
+                    value={purPayMethod}
+                    onChange={(e) => setPurPayMethod(e.target.value as 'CASH' | 'BANK' | 'CREDIT')}
+                    className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="BANK">Bank Transfer</option>
+                    <option value="CREDIT">Credit (Supplier Due)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#172B4D]">Medicine Batch Items</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPurItems([
+                        ...purItems,
+                        {
+                          medicineId: medicines[0] ? String(medicines[0].id) : '',
+                          batchNumber: `B-${Date.now().toString().slice(-4)}`,
+                          expiryDate: '2028-06-30',
+                          unit: 'BOX',
+                          qty: '1',
+                          unitCostRupees: medicines[0] ? (medicines[0].purchasePricePaisas / 100).toString() : '0',
+                        },
+                      ])
+                    }
+                    className="text-[#3978D5] font-semibold cursor-pointer"
+                  >
+                    + Add Line
+                  </button>
+                </div>
+                {purItems.map((it, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-[#F3F5F9] p-2 rounded border border-[#E2E8F0]">
+                    <select
+                      value={it.medicineId}
+                      onChange={(e) => {
+                        const med = medicines.find((m) => m.id === Number(e.target.value));
+                        const next = [...purItems];
+                        next[idx] = {
+                          ...it,
+                          medicineId: e.target.value,
+                          unitCostRupees: med ? (med.purchasePricePaisas / 100).toString() : it.unitCostRupees,
+                        };
+                        setPurItems(next);
+                      }}
+                      className="col-span-3 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                    >
+                      {medicines.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                    <input
+                      placeholder="Batch #"
+                      value={it.batchNumber}
+                      onChange={(e) => {
+                        const next = [...purItems];
+                        next[idx].batchNumber = e.target.value;
+                        setPurItems(next);
+                      }}
+                      className="col-span-2 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
+                      required
+                    />
+                    <input
+                      type="date"
+                      value={it.expiryDate}
+                      onChange={(e) => {
+                        const next = [...purItems];
+                        next[idx].expiryDate = e.target.value;
+                        setPurItems(next);
+                      }}
+                      className="col-span-2 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
+                      required
+                    />
+                    <select
+                      value={it.unit}
+                      onChange={(e) => {
+                        const next = [...purItems];
+                        next[idx].unit = e.target.value as SellingUnit;
+                        setPurItems(next);
+                      }}
+                      className="col-span-2 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                    >
+                      <option value="BOX">Box</option>
+                      <option value="STRIP">Strip</option>
+                      <option value="TABLET">Tablet</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      value={it.qty}
+                      onChange={(e) => {
+                        const next = [...purItems];
+                        next[idx].qty = e.target.value;
+                        setPurItems(next);
+                      }}
+                      className="col-span-1 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
+                      required
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={it.unitCostRupees}
+                      onChange={(e) => {
+                        const next = [...purItems];
+                        next[idx].unitCostRupees = e.target.value;
+                        setPurItems(next);
+                      }}
+                      className="col-span-2 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
+                      required
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#E2E8F0]">
+                <div className="font-mono text-sm font-bold text-[#172B4D]">
+                  Bill Total: {formatPkr(purComputedTotal)}
+                </div>
+                {purPayMethod !== 'CREDIT' && (
+                  <div className="flex items-center gap-2">
+                    <label className="font-semibold">Paid Now (PKR):</label>
+                    <input
+                      type="number"
+                      value={purPaidRupees}
+                      onChange={(e) => setPurPaidRupees(e.target.value)}
+                      placeholder={(purComputedTotal / 100).toFixed(2)}
+                      className="w-32 px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-[#E2E8F0] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewPurchase(false)}
+                className="px-3.5 py-1.5 text-xs border border-[#E2E8F0] rounded text-[#64748B] cursor-pointer"
+              >
+                Cancel (Esc)
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#3978D5] rounded hover:bg-[#2D63B5] cursor-pointer"
+              >
+                Save Purchase (Ctrl+S)
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {receiptSale && <ReceiptModal sale={receiptSale} settings={settings} onClose={() => setReceiptSale(null)} />}
+    </div>
+  );
+}

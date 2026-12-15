@@ -1,0 +1,865 @@
+import fs from 'fs';
+import path from 'path';
+import { createRequire } from 'module';
+import initSqlJs from 'sql.js';
+import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const BACKUP_DIR = path.resolve(process.cwd(), 'backups');
+export const DB_PATH = path.join(DATA_DIR, 'al_dawa_medicos.db');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
+
+export interface DbRunResult {
+  lastInsertRowid: number | bigint;
+  changes: number | bigint;
+}
+
+export interface DbStatement {
+  run(...params: unknown[]): DbRunResult;
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+}
+
+export interface DbLike {
+  exec(sql: string): void;
+  prepare(sql: string): DbStatement;
+  close(): void;
+}
+
+type NodeSqliteModule = {
+  DatabaseSync: new (dbPath: string) => DbLike;
+};
+
+let dbInstance: DbLike | null = null;
+let activeDriver: 'node:sqlite' | 'sql.js' | null = null;
+let cachedSqlJs: SqlJsStatic | null = null;
+
+function getRuntimeRequire(): NodeRequire | null {
+  if (typeof require === 'function') {
+    return require;
+  }
+  try {
+    return createRequire(import.meta.url);
+  } catch {
+    return null;
+  }
+}
+
+function tryLoadNodeSqlite(): NodeSqliteModule | null {
+  if (process.env.ALDAWA_SQLITE_DRIVER === 'sqljs') {
+    return null;
+  }
+  try {
+    const req = getRuntimeRequire();
+    if (!req) return null;
+    const modName = 'node:' + 'sqlite';
+    return req(modName) as NodeSqliteModule;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeParams(params: unknown[]): Array<string | number | Uint8Array | null> {
+  return params.map((p) => {
+    if (p === undefined || p === null) return null;
+    if (typeof p === 'bigint') return Number(p);
+    if (typeof p === 'boolean') return p ? 1 : 0;
+    if (typeof p === 'number' || typeof p === 'string' || p instanceof Uint8Array) return p;
+    return String(p);
+  });
+}
+
+class SqlJsDbAdapter implements DbLike {
+  private raw: SqlJsDatabase;
+  private filePath: string | null;
+  private txDepth = 0;
+  private closed = false;
+
+  constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
+    this.filePath = filePath;
+    if (initialBytes) {
+      this.raw = new SQL.Database(initialBytes);
+    } else if (filePath && fs.existsSync(filePath)) {
+      this.raw = new SQL.Database(new Uint8Array(fs.readFileSync(filePath)));
+    } else {
+      this.raw = new SQL.Database();
+    }
+    this.raw.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  persist(): void {
+    if (this.closed || !this.filePath) return;
+    const bytes = Buffer.from(this.raw.export());
+    const tmpPath = `${this.filePath}.tmp`;
+    fs.writeFileSync(tmpPath, bytes);
+    fs.renameSync(tmpPath, this.filePath);
+  }
+
+  exportBytes(): Buffer {
+    return Buffer.from(this.raw.export());
+  }
+
+  exec(sql: string): void {
+    const upper = sql.trim().toUpperCase();
+    if (upper.startsWith('BEGIN')) {
+      this.txDepth += 1;
+      this.raw.exec(sql);
+      return;
+    }
+    if (upper.startsWith('COMMIT')) {
+      this.raw.exec(sql);
+      this.txDepth = Math.max(0, this.txDepth - 1);
+      if (this.txDepth === 0) {
+        this.persist();
+      }
+      return;
+    }
+    if (upper.startsWith('ROLLBACK')) {
+      try {
+        this.raw.exec(sql);
+      } finally {
+        this.txDepth = Math.max(0, this.txDepth - 1);
+      }
+      return;
+    }
+    this.raw.exec(sql);
+    if (
+      this.txDepth === 0 &&
+      /\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|REPLACE)\b/i.test(upper)
+    ) {
+      this.persist();
+    }
+  }
+
+  prepare(sql: string): DbStatement {
+    const self = this;
+    return {
+      run(...params: unknown[]): DbRunResult {
+        const stmt = self.raw.prepare(sql);
+        try {
+          const clean = sanitizeParams(params);
+          if (clean.length > 0) stmt.bind(clean);
+          stmt.step();
+        } finally {
+          stmt.free();
+        }
+        const changes = self.raw.getRowsModified();
+        const rowidRes = self.raw.exec('SELECT last_insert_rowid()');
+        const lastInsertRowid = Number(rowidRes[0]?.values?.[0]?.[0] ?? 0);
+        if (self.txDepth === 0) {
+          self.persist();
+        }
+        return { lastInsertRowid, changes };
+      },
+      get(...params: unknown[]): unknown {
+        const stmt = self.raw.prepare(sql);
+        try {
+          const clean = sanitizeParams(params);
+          if (clean.length > 0) stmt.bind(clean);
+          return stmt.step() ? stmt.getAsObject() : undefined;
+        } finally {
+          stmt.free();
+        }
+      },
+      all(...params: unknown[]): unknown[] {
+        const stmt = self.raw.prepare(sql);
+        try {
+          const clean = sanitizeParams(params);
+          if (clean.length > 0) stmt.bind(clean);
+          const rows: unknown[] = [];
+          while (stmt.step()) {
+            rows.push(stmt.getAsObject());
+          }
+          return rows;
+        } finally {
+          stmt.free();
+        }
+      },
+    };
+  }
+
+  close(): void {
+    if (this.closed) return;
+    if (this.filePath) {
+      this.persist();
+    }
+    this.raw.close();
+    this.closed = true;
+  }
+}
+
+async function getSqlJs(): Promise<SqlJsStatic> {
+  if (cachedSqlJs) return cachedSqlJs;
+  const wasmCandidates = [
+    typeof __dirname === 'string' ? path.join(__dirname, 'sql-wasm.wasm') : '',
+    path.resolve(process.cwd(), 'win7-dist', 'sql-wasm.wasm'),
+    path.resolve(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+  ].filter(Boolean);
+
+  const wasmPath = wasmCandidates.find((p) => fs.existsSync(p));
+  cachedSqlJs = await initSqlJs(
+    wasmPath
+      ? {
+          locateFile: () => wasmPath,
+        }
+      : undefined
+  );
+  return cachedSqlJs;
+}
+
+export async function initDb(): Promise<DbLike> {
+  if (dbInstance) return dbInstance;
+  const nodeSqlite = tryLoadNodeSqlite();
+  if (nodeSqlite) {
+    dbInstance = openNodeSqlite(nodeSqlite, DB_PATH);
+    activeDriver = 'node:sqlite';
+  } else {
+    const SQL = await getSqlJs();
+    dbInstance = new SqlJsDbAdapter(SQL, DB_PATH);
+    activeDriver = 'sql.js';
+  }
+  runMigrations(dbInstance);
+  return dbInstance;
+}
+
+export function getActiveSqliteDriver(): 'node:sqlite' | 'sql.js' | null {
+  return activeDriver;
+}
+
+export function resetDbInstanceForTesting(): void {
+  if (dbInstance) {
+    dbInstance.close();
+    dbInstance = null;
+    activeDriver = null;
+  }
+}
+
+export function getDb(): DbLike {
+  if (!dbInstance) {
+    const nodeSqlite = tryLoadNodeSqlite();
+    if (!nodeSqlite) {
+      throw new Error('Database not initialized. Call await initDb() before getDb() when using sql.js driver.');
+    }
+    dbInstance = openNodeSqlite(nodeSqlite, DB_PATH);
+    activeDriver = 'node:sqlite';
+    runMigrations(dbInstance);
+  }
+  return dbInstance;
+}
+
+function openNodeSqlite(mod: NodeSqliteModule, dbPath: string): DbLike {
+  const db = new mod.DatabaseSync(dbPath);
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  db.exec('PRAGMA busy_timeout = 5000;');
+  return db;
+}
+
+export function runInTransaction<T>(fn: (db: DbLike) => T): T {
+  const db = getDb();
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const result = fn(db);
+    db.exec('COMMIT;');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // Ignore rollback errors if connection already closed
+    }
+    throw err;
+  }
+}
+
+export function getDefaultBackupDir(): string {
+  return BACKUP_DIR;
+}
+
+export function createDatabaseBackup(
+  triggerType: 'AUTO_SALE' | 'AUTO_DAILY' | 'MANUAL',
+  createdBy: string,
+  customDir?: string
+): { backupName: string; filePath: string; sizeBytes: number; integrityStatus: string } {
+  const db = getDb();
+  let targetDir = BACKUP_DIR;
+  if (customDir && customDir.trim()) {
+    try {
+      fs.mkdirSync(customDir.trim(), { recursive: true });
+      targetDir = customDir.trim();
+    } catch {
+      targetDir = BACKUP_DIR;
+    }
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupName = `al_dawa_${triggerType.toLowerCase()}_${stamp}.db`;
+  const filePath = path.join(targetDir, backupName);
+
+  let integrityStatus = 'OK';
+
+  if (db instanceof SqlJsDbAdapter) {
+    const bytes = db.exportBytes();
+    fs.writeFileSync(filePath, bytes);
+    if (cachedSqlJs) {
+      const checkDb = new SqlJsDbAdapter(cachedSqlJs, null, new Uint8Array(bytes));
+      try {
+        const row = checkDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
+        integrityStatus = row?.integrity_check === 'ok' ? 'VERIFIED' : String(row?.integrity_check || 'UNKNOWN');
+      } finally {
+        checkDb.close();
+      }
+    }
+  } else {
+    const nodeSqlite = tryLoadNodeSqlite();
+    const escaped = filePath.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}';`);
+    if (nodeSqlite) {
+      const checkDb = new nodeSqlite.DatabaseSync(filePath);
+      try {
+        const row = checkDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
+        integrityStatus = row?.integrity_check === 'ok' ? 'VERIFIED' : String(row?.integrity_check || 'UNKNOWN');
+      } finally {
+        checkDb.close();
+      }
+    }
+  }
+
+  const stats = fs.statSync(filePath);
+
+  db.prepare(
+    `INSERT INTO backup_history (backup_name, file_path, size_bytes, integrity_status, trigger_type, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(backupName, filePath, stats.size, integrityStatus, triggerType, createdBy, new Date().toISOString());
+
+  return { backupName, filePath, sizeBytes: stats.size, integrityStatus };
+}
+
+export function restoreDatabaseFromFile(sourcePath: string, restoredBy: string): void {
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error('Selected backup file does not exist.');
+  }
+
+  const nodeSqlite = tryLoadNodeSqlite();
+  if (dbInstance instanceof SqlJsDbAdapter && cachedSqlJs) {
+    const rawBytes = new Uint8Array(fs.readFileSync(sourcePath));
+    const verifyDb = new SqlJsDbAdapter(cachedSqlJs, null, rawBytes);
+    try {
+      const row = verifyDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
+      if (row?.integrity_check !== 'ok') {
+        throw new Error('Backup integrity check failed. Restore aborted.');
+      }
+    } finally {
+      verifyDb.close();
+    }
+
+    createDatabaseBackup('MANUAL', `${restoredBy} (Pre-Restore Safety)`, BACKUP_DIR);
+    dbInstance.close();
+    dbInstance = null;
+
+    for (const suffix of ['-wal', '-shm']) {
+      const sideFile = DB_PATH + suffix;
+      if (fs.existsSync(sideFile)) fs.unlinkSync(sideFile);
+    }
+
+    fs.copyFileSync(sourcePath, DB_PATH);
+    dbInstance = new SqlJsDbAdapter(cachedSqlJs, DB_PATH);
+    activeDriver = 'sql.js';
+    runMigrations(dbInstance);
+  } else if (nodeSqlite) {
+    const verifyDb = new nodeSqlite.DatabaseSync(sourcePath);
+    try {
+      const row = verifyDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
+      if (row?.integrity_check !== 'ok') {
+        throw new Error('Backup integrity check failed. Restore aborted.');
+      }
+    } finally {
+      verifyDb.close();
+    }
+
+    createDatabaseBackup('MANUAL', `${restoredBy} (Pre-Restore Safety)`, BACKUP_DIR);
+
+    if (dbInstance) {
+      dbInstance.close();
+      dbInstance = null;
+    }
+
+    for (const suffix of ['-wal', '-shm']) {
+      const sideFile = DB_PATH + suffix;
+      if (fs.existsSync(sideFile)) {
+        fs.unlinkSync(sideFile);
+      }
+    }
+
+    fs.copyFileSync(sourcePath, DB_PATH);
+    dbInstance = openNodeSqlite(nodeSqlite, DB_PATH);
+    activeDriver = 'node:sqlite';
+    runMigrations(dbInstance);
+  } else {
+    throw new Error('No SQLite engine available for restore.');
+  }
+
+  dbInstance.prepare(
+    `INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, details, created_at)
+     VALUES (0, ?, 'RESTORE_DATABASE', 'backup', ?, ?, ?)`
+  ).run(restoredBy, path.basename(sourcePath), `Restored database from ${sourcePath}`, new Date().toISOString());
+}
+
+export function writeAuditLog(
+  db: DbLike,
+  userId: number,
+  username: string,
+  action: string,
+  entityType: string,
+  entityId: string | number,
+  details: string
+): void {
+  db.prepare(
+    `INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, details, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(userId, username, action, entityType, String(entityId), details, new Date().toISOString());
+}
+
+interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'initial_core_schema',
+    sql: `
+      CREATE TABLE IF NOT EXISTS roles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL DEFAULT '',
+        permissions_json TEXT NOT NULL DEFAULT '[]'
+      );
+
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        full_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role_id INTEGER NOT NULL REFERENCES roles(id),
+        active INTEGER NOT NULL DEFAULT 1,
+        last_login TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS medicine_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE
+      );
+
+      CREATE TABLE IF NOT EXISTS manufacturers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE
+      );
+
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        company TEXT NOT NULL DEFAULT '',
+        contact_person TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        opening_payable_paisas INTEGER NOT NULL DEFAULT 0,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS customers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        opening_balance_paisas INTEGER NOT NULL DEFAULT 0,
+        credit_limit_paisas INTEGER NOT NULL DEFAULT 0,
+        notes TEXT NOT NULL DEFAULT '',
+        is_walk_in INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS medicines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        generic_name TEXT NOT NULL DEFAULT '',
+        brand TEXT NOT NULL DEFAULT '',
+        manufacturer_id INTEGER REFERENCES manufacturers(id),
+        category_id INTEGER REFERENCES medicine_categories(id),
+        barcode TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL DEFAULT '',
+        purchase_price_paisas INTEGER NOT NULL DEFAULT 0,
+        tablet_price_paisas INTEGER NOT NULL DEFAULT 0,
+        strip_price_paisas INTEGER NOT NULL DEFAULT 0,
+        box_price_paisas INTEGER NOT NULL DEFAULT 0,
+        box_to_strip INTEGER NOT NULL DEFAULT 10 CHECK(box_to_strip > 0),
+        strip_to_tablet INTEGER NOT NULL DEFAULT 10 CHECK(strip_to_tablet > 0),
+        default_supplier_id INTEGER REFERENCES suppliers(id),
+        min_stock_base INTEGER NOT NULL DEFAULT 100,
+        rack_location TEXT NOT NULL DEFAULT '',
+        tax_percent REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS medicine_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+        batch_number TEXT NOT NULL,
+        mfg_date TEXT NOT NULL DEFAULT '',
+        expiry_date TEXT NOT NULL,
+        purchase_cost_paisas INTEGER NOT NULL DEFAULT 0,
+        cost_per_base_x100 INTEGER NOT NULL DEFAULT 0,
+        initial_qty_base INTEGER NOT NULL DEFAULT 0,
+        qty_base INTEGER NOT NULL DEFAULT 0,
+        supplier_id INTEGER REFERENCES suppliers(id),
+        purchase_id INTEGER,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        created_at TEXT NOT NULL,
+        UNIQUE(medicine_id, batch_number)
+      );
+
+      CREATE TABLE IF NOT EXISTS stock_movements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+        batch_id INTEGER REFERENCES medicine_batches(id),
+        movement_type TEXT NOT NULL,
+        qty_delta_base INTEGER NOT NULL,
+        balance_after_base INTEGER NOT NULL,
+        reference_type TEXT NOT NULL DEFAULT '',
+        reference_id TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS purchases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_no TEXT NOT NULL UNIQUE,
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        supplier_invoice_no TEXT NOT NULL DEFAULT '',
+        purchase_date TEXT NOT NULL,
+        subtotal_paisas INTEGER NOT NULL DEFAULT 0,
+        discount_paisas INTEGER NOT NULL DEFAULT 0,
+        tax_paisas INTEGER NOT NULL DEFAULT 0,
+        total_paisas INTEGER NOT NULL DEFAULT 0,
+        paid_paisas INTEGER NOT NULL DEFAULT 0,
+        payment_method TEXT NOT NULL DEFAULT 'CASH',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS purchase_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_id INTEGER NOT NULL REFERENCES purchases(id),
+        medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+        batch_id INTEGER REFERENCES medicine_batches(id),
+        batch_number TEXT NOT NULL,
+        mfg_date TEXT NOT NULL DEFAULT '',
+        expiry_date TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        qty_base INTEGER NOT NULL,
+        unit_cost_paisas INTEGER NOT NULL,
+        discount_paisas INTEGER NOT NULL DEFAULT 0,
+        tax_paisas INTEGER NOT NULL DEFAULT 0,
+        line_total_paisas INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS purchase_payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_ref TEXT NOT NULL UNIQUE,
+        purchase_id INTEGER REFERENCES purchases(id),
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        amount_paisas INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS purchase_returns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        return_no TEXT NOT NULL UNIQUE,
+        purchase_id INTEGER REFERENCES purchases(id),
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        return_date TEXT NOT NULL,
+        total_paisas INTEGER NOT NULL,
+        refund_received_paisas INTEGER NOT NULL DEFAULT 0,
+        reason TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS purchase_return_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_return_id INTEGER NOT NULL REFERENCES purchase_returns(id),
+        medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+        batch_id INTEGER NOT NULL REFERENCES medicine_batches(id),
+        unit TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        qty_base INTEGER NOT NULL,
+        unit_cost_paisas INTEGER NOT NULL,
+        line_total_paisas INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sales (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        invoice_no TEXT NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL REFERENCES customers(id),
+        sale_date TEXT NOT NULL,
+        subtotal_paisas INTEGER NOT NULL DEFAULT 0,
+        discount_percent REAL NOT NULL DEFAULT 0,
+        discount_paisas INTEGER NOT NULL DEFAULT 0,
+        tax_paisas INTEGER NOT NULL DEFAULT 0,
+        grand_total_paisas INTEGER NOT NULL DEFAULT 0,
+        paid_paisas INTEGER NOT NULL DEFAULT 0,
+        change_paisas INTEGER NOT NULL DEFAULT 0,
+        credit_paisas INTEGER NOT NULL DEFAULT 0,
+        payment_method TEXT NOT NULL DEFAULT 'CASH',
+        payment_split_json TEXT,
+        total_cogs_paisas INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'PAID',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sale_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sale_id INTEGER NOT NULL REFERENCES sales(id),
+        medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+        unit TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        qty_base INTEGER NOT NULL,
+        unit_price_paisas INTEGER NOT NULL,
+        line_discount_paisas INTEGER NOT NULL DEFAULT 0,
+        line_total_paisas INTEGER NOT NULL,
+        cogs_paisas INTEGER NOT NULL DEFAULT 0,
+        returned_qty_base INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS sale_item_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sale_item_id INTEGER NOT NULL REFERENCES sale_items(id),
+        batch_id INTEGER NOT NULL REFERENCES medicine_batches(id),
+        qty_base INTEGER NOT NULL,
+        cost_per_base_x100 INTEGER NOT NULL,
+        returned_qty_base INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS sale_payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_ref TEXT NOT NULL UNIQUE,
+        sale_id INTEGER REFERENCES sales(id),
+        customer_id INTEGER NOT NULL REFERENCES customers(id),
+        amount_paisas INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sales_returns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        return_no TEXT NOT NULL UNIQUE,
+        sale_id INTEGER NOT NULL REFERENCES sales(id),
+        customer_id INTEGER NOT NULL REFERENCES customers(id),
+        return_date TEXT NOT NULL,
+        total_paisas INTEGER NOT NULL,
+        refund_paid_paisas INTEGER NOT NULL DEFAULT 0,
+        payment_method TEXT NOT NULL DEFAULT 'CASH',
+        reason TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS sales_return_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sales_return_id INTEGER NOT NULL REFERENCES sales_returns(id),
+        sale_item_id INTEGER NOT NULL REFERENCES sale_items(id),
+        medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+        batch_id INTEGER REFERENCES medicine_batches(id),
+        unit TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        qty_base INTEGER NOT NULL,
+        unit_price_paisas INTEGER NOT NULL,
+        line_total_paisas INTEGER NOT NULL,
+        cogs_reversed_paisas INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS expenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        expense_ref TEXT NOT NULL UNIQUE,
+        category TEXT NOT NULL,
+        title TEXT NOT NULL,
+        amount_paisas INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        expense_date TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS customer_transactions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tx_ref TEXT NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL REFERENCES customers(id),
+        tx_type TEXT NOT NULL,
+        debit_paisas INTEGER NOT NULL DEFAULT 0,
+        credit_paisas INTEGER NOT NULL DEFAULT 0,
+        reference_type TEXT NOT NULL DEFAULT '',
+        reference_id TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS supplier_transactions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tx_ref TEXT NOT NULL UNIQUE,
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        tx_type TEXT NOT NULL,
+        debit_paisas INTEGER NOT NULL DEFAULT 0,
+        credit_paisas INTEGER NOT NULL DEFAULT 0,
+        reference_type TEXT NOT NULL DEFAULT '',
+        reference_id TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS cashbook (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tx_ref TEXT NOT NULL UNIQUE,
+        tx_date TEXT NOT NULL,
+        tx_type TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK(direction IN ('IN', 'OUT')),
+        amount_paisas INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        reference_type TEXT NOT NULL DEFAULT '',
+        reference_id TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        user_id INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL DEFAULT 0,
+        username TEXT NOT NULL DEFAULT 'system',
+        action TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL DEFAULT '',
+        details TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS application_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS backup_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        backup_name TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        integrity_status TEXT NOT NULL DEFAULT 'VERIFIED',
+        trigger_type TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS held_sales (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        hold_ref TEXT NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL REFERENCES customers(id),
+        discount_percent REAL NOT NULL DEFAULT 0,
+        notes TEXT NOT NULL DEFAULT '',
+        items_json TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_medicines_name ON medicines(name);
+      CREATE INDEX IF NOT EXISTS idx_medicines_generic ON medicines(generic_name);
+      CREATE INDEX IF NOT EXISTS idx_medicines_barcode ON medicines(barcode);
+      CREATE INDEX IF NOT EXISTS idx_batches_med_expiry ON medicine_batches(medicine_id, expiry_date);
+      CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(sale_date);
+      CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(purchase_date);
+      CREATE INDEX IF NOT EXISTS idx_cust_tx_cust ON customer_transactions(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_supp_tx_supp ON supplier_transactions(supplier_id);
+      CREATE INDEX IF NOT EXISTS idx_cashbook_date ON cashbook(tx_date);
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_med ON stock_movements(medicine_id);
+    `,
+  },
+  {
+    version: 2,
+    name: 'update_pharmacy_logo_asset',
+    sql: `
+      INSERT INTO application_settings (key, value)
+      VALUES ('pharmacyLogoUrl', '/assets/aistudio/WhatsApp_Image_2026-12-14_at_6.13.51_PM_1ff17390.jpeg')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      WHERE value = '/src/assets/images/al_dawa_logo_1797327763334.jpg';
+    `,
+  },
+  {
+    version: 3,
+    name: 'medicine_strength_dosage_and_setup_flag',
+    sql: `
+      ALTER TABLE medicines ADD COLUMN strength TEXT NOT NULL DEFAULT '';
+      ALTER TABLE medicines ADD COLUMN dosage_form TEXT NOT NULL DEFAULT 'Tablet';
+      UPDATE medicines SET strength = '500mg', dosage_form = 'Tablet' WHERE name LIKE '%500mg%';
+      UPDATE medicines SET strength = '625mg', dosage_form = 'Tablet' WHERE name LIKE '%625mg%';
+      UPDATE medicines SET strength = '20mg', dosage_form = 'Capsule' WHERE name LIKE '%20mg%';
+      UPDATE medicines SET strength = '400mg', dosage_form = 'Tablet' WHERE name LIKE '%400mg%';
+      UPDATE medicines SET strength = '5mg', dosage_form = 'Tablet' WHERE name LIKE '%5mg%';
+      UPDATE medicines SET strength = '10mg', dosage_form = 'Tablet' WHERE name LIKE '%10mg%';
+      UPDATE medicines SET strength = '500mg', dosage_form = 'Capsule' WHERE name LIKE 'Azomax%';
+      UPDATE medicines SET strength = 'Forte', dosage_form = 'Tablet' WHERE name LIKE 'Arinac%';
+      UPDATE medicines SET strength = '1000mg', dosage_form = 'Effervescent Tablet' WHERE name LIKE 'CaC-1000%';
+      INSERT OR IGNORE INTO application_settings (key, value) VALUES ('setupCompleted', 'false');
+    `,
+  },
+];
+
+function runMigrations(db: DbLike): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const appliedRows = db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>;
+  const applied = new Set(appliedRows.map((r) => r.version));
+
+  for (const m of MIGRATIONS) {
+    if (!applied.has(m.version)) {
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        db.exec(m.sql);
+        db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
+          m.version,
+          m.name,
+          new Date().toISOString()
+        );
+        db.exec('COMMIT;');
+      } catch (err) {
+        db.exec('ROLLBACK;');
+        throw err;
+      }
+    }
+  }
+}

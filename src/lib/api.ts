@@ -1,0 +1,93 @@
+import type { Medicine, SellingUnit } from '../types';
+
+const TOKEN_KEY = 'aldawa_session_token';
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export function formatPkr(paisas: number, showDecimals = true): string {
+  const rupees = paisas / 100;
+  return `Rs. ${rupees.toLocaleString('en-PK', {
+    minimumFractionDigits: showDecimals ? 2 : 0,
+    maximumFractionDigits: showDecimals ? 2 : 0,
+  })}`;
+}
+
+export function toPaisas(rupeesInput: string | number): number {
+  const n = typeof rupeesInput === 'string' ? parseFloat(rupeesInput) : rupeesInput;
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100);
+}
+
+export function formatThreeUnitStock(totalBase: number, boxToStrip: number, stripToTablet: number): string {
+  const perBox = Math.max(1, boxToStrip * stripToTablet);
+  const perStrip = Math.max(1, stripToTablet);
+  const sign = totalBase < 0 ? '-' : '';
+  const abs = Math.abs(totalBase);
+  const boxes = Math.floor(abs / perBox);
+  const remAfterBox = abs % perBox;
+  const strips = Math.floor(remAfterBox / perStrip);
+  const tabs = remAfterBox % perStrip;
+
+  const parts: string[] = [];
+  if (boxes > 0) parts.push(`${boxes} Box`);
+  if (strips > 0) parts.push(`${strips} Strip`);
+  if (tabs > 0 || parts.length === 0) parts.push(`${tabs} Tab`);
+  return `${sign}${parts.join(' · ')}`;
+}
+
+export function getUnitPricePaisas(med: Medicine, unit: SellingUnit): number {
+  if (unit === 'BOX') return med.boxPricePaisas;
+  if (unit === 'STRIP') return med.stripPricePaisas;
+  return med.tabletPricePaisas;
+}
+
+export function getUnitFactor(med: Pick<Medicine, 'boxToStrip' | 'stripToTablet'>, unit: SellingUnit): number {
+  if (unit === 'BOX') return med.boxToStrip * med.stripToTablet;
+  if (unit === 'STRIP') return med.stripToTablet;
+  return 1;
+}
+
+export function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>): void {
+  const escape = (val: string | number) => {
+    const s = String(val ?? '');
+    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  };
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

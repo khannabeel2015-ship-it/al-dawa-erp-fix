@@ -1,0 +1,26 @@
+AL-DAWA MEDICOS - WINDOWS 7 / 10 / 11 INSTALLATION GUIDE
+=========================================================
+
+1. WINDOWS 7 SP1 (64-BIT, OFFLINE ON ONE PC)
+   - This package includes a pre-built Windows 7 compatible server bundle
+     (win7-dist\server.cjs + SQLite WASM + Chrome 109 / Firefox 115 CSS/JS).
+   - Double-click: install_windows.bat
+   - Select Option [1] to download the official portable Node.js v13.14.0
+     (win-x64) into runtime\node.exe (or manually place node.exe there).
+   - No npm install or Visual Studio build tools needed on Windows 7!
+   - Double-click the "AL-DAWA MEDICOS" Desktop shortcut anytime to launch.
+   - Recommended Windows 7 browser: Chrome 109 or Firefox 115 ESR.
+
+2. WINDOWS 10 / 11 (OFFLINE ON ONE PC)
+   - Install Node.js 22 LTS from https://nodejs.org/
+   - Double-click: install_windows.bat
+   - It installs dependencies, builds both dist\ and win7-dist\, and creates
+     the "AL-DAWA MEDICOS" Desktop shortcut.
+
+3. DATA & BACKUPS
+   - Database file  : data\al_dawa_medicos.db
+   - Backups folder : backups\
+
+4. DEFAULT LOGIN CREDENTIALS
+   - Admin   : admin   / admin123
+   - Cashier : cashier / cashier123

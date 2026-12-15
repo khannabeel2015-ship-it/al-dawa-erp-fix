@@ -1,0 +1,987 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Download, Printer, ShieldCheck, DatabaseBackup, RefreshCw } from 'lucide-react';
+import { apiFetch, downloadCsv, formatPkr } from '../lib/api';
+import type { AppSettings, AuditLog, BackupRecord, PermissionKey, Role, User } from '../types';
+
+interface AnalyticsAdminModulesProps {
+  mode: 'reports' | 'backup' | 'settings' | 'users';
+  initialSubTab?: string;
+  settings: AppSettings;
+  onSettingsUpdated: (s: AppSettings) => void;
+}
+
+const ALL_PERMS: PermissionKey[] = [
+  'pos',
+  'sales',
+  'purchases',
+  'medicines',
+  'stock_adjustment',
+  'discounts',
+  'returns',
+  'customers',
+  'suppliers',
+  'expenses',
+  'reports',
+  'settings',
+  'backup',
+  'users',
+];
+
+interface ReportPayload {
+  salesByMed: Array<{ name: string; generic_name: string; qty_base: number; revenue_paisas: number; cogs_paisas: number }>;
+  salesByCashier: Array<{ cashier_name: string; invoice_count: number; total_paisas: number }>;
+  salesSummary: { gross_sales: number; discounts: number; taxes: number; net_billed: number; cogs: number };
+  returnsSummary: { returns_total: number; reversed_cogs: number };
+  expensesByCategory: Array<{ category: string; total_paisas: number; count: number }>;
+  categorySales: Array<{ category: string; revenue_paisas: number }>;
+  paymentMethodBreakdown: Array<{ payment_method: string; count: number; total_paisas: number }>;
+  fastMoving: Array<{ id: number; name: string; strength: string; sold_base: number; revenue_paisas: number; stock_base: number }>;
+  slowMoving: Array<{ id: number; name: string; strength: string; sold_base: number; revenue_paisas: number; stock_base: number }>;
+  purchasesSummary: { invoice_count: number; total_paisas: number; paid_paisas: number };
+}
+
+export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSettingsUpdated }: AnalyticsAdminModulesProps) {
+  const [reportTab, setReportTab] = useState<'SUMMARY' | 'VELOCITY'>('SUMMARY');
+  const [userTab, setUserTab] = useState<'USERS' | 'AUDIT'>('USERS');
+
+  const [periodPreset, setPeriodPreset] = useState<'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'>('monthly');
+  const [fromDate, setFromDate] = useState(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
+  const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
+  const [report, setReport] = useState<ReportPayload | null>(null);
+
+  const [users, setUsers] = useState<User[]>([]);
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [backups, setBackups] = useState<BackupRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [integrityResult, setIntegrityResult] = useState<{ sqliteIntegrity: string; foreignKeyViolations: number; checkedAt: string } | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<{ id: number; name: string } | null>(null);
+
+  const [newUser, setNewUser] = useState({ username: '', fullName: '', password: '', roleId: '' });
+  const [newRoleName, setNewRoleName] = useState('');
+  const [newRolePerms, setNewRolePerms] = useState<PermissionKey[]>(['pos', 'sales']);
+
+  const [settingsForm, setSettingsForm] = useState<AppSettings>(settings);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  const settingsFormRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    setSettingsForm(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    if (mode === 'reports') {
+      setReportTab(initialSubTab === 'VELOCITY' ? 'VELOCITY' : 'SUMMARY');
+    } else if (mode === 'users') {
+      setUserTab(initialSubTab === 'AUDIT' ? 'AUDIT' : 'USERS');
+    }
+  }, [mode, initialSubTab]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key.toLowerCase() === 's' && mode === 'settings') {
+        e.preventDefault();
+        settingsFormRef.current?.requestSubmit();
+      } else if (e.key === 'Escape' && pendingRestore) {
+        setPendingRestore(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, pendingRestore]);
+
+  const applyPeriodPreset = (p: 'daily' | 'weekly' | 'monthly' | 'yearly') => {
+    setPeriodPreset(p);
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    setToDate(todayStr);
+    if (p === 'daily') {
+      setFromDate(todayStr);
+    } else if (p === 'weekly') {
+      setFromDate(new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10));
+    } else if (p === 'monthly') {
+      setFromDate(`${todayStr.slice(0, 7)}-01`);
+    } else if (p === 'yearly') {
+      setFromDate(`${todayStr.slice(0, 4)}-01-01`);
+    }
+  };
+
+  const loadModeData = async () => {
+    setErr('');
+    try {
+      if (mode === 'reports') {
+        const rep = await apiFetch<ReportPayload>(`/api/reports?from=${fromDate}&to=${toDate}`);
+        setReport(rep);
+      } else if (mode === 'users') {
+        const [u, r, a] = await Promise.all([
+          apiFetch<User[]>('/api/users'),
+          apiFetch<Role[]>('/api/roles'),
+          apiFetch<AuditLog[]>('/api/audit-logs'),
+        ]);
+        setUsers(u);
+        setRoles(r);
+        setAuditLogs(a);
+        if (!newUser.roleId && r.length > 0) setNewUser((p) => ({ ...p, roleId: String(r[0].id) }));
+      } else if (mode === 'backup') {
+        const b = await apiFetch<BackupRecord[]>('/api/backups');
+        setBackups(b);
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  useEffect(() => {
+    void loadModeData();
+  }, [mode, fromDate, toDate]);
+
+  const handleCreateUser = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({ ...newUser, roleId: Number(newUser.roleId) }),
+      });
+      setMsg(`Created user ${newUser.username}`);
+      setNewUser({ username: '', fullName: '', password: '', roleId: newUser.roleId });
+      await loadModeData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const handleToggleUserActive = async (u: User) => {
+    await apiFetch(`/api/users/${u.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ fullName: u.fullName, roleId: u.roleId, active: !u.active }),
+    });
+    await loadModeData();
+  };
+
+  const handleCreateRole = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    try {
+      await apiFetch('/api/roles', {
+        method: 'POST',
+        body: JSON.stringify({ name: newRoleName, description: 'Custom pharmacy role', permissions: newRolePerms }),
+      });
+      setMsg(`Created custom role ${newRoleName}`);
+      setNewRoleName('');
+      await loadModeData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const handleCreateBackup = async () => {
+    setErr('');
+    try {
+      const res = await apiFetch<{ backupName: string; integrityStatus: string }>('/api/backups/create', {
+        method: 'POST',
+        body: JSON.stringify({ customDirectory: settings.backupDirectory }),
+      });
+      setMsg(`Created verified SQLite backup: ${res.backupName} (${res.integrityStatus})`);
+      await loadModeData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const handleCheckIntegrity = async () => {
+    const res = await apiFetch<{ sqliteIntegrity: string; foreignKeyViolations: number; checkedAt: string }>(
+      '/api/backups/integrity-check',
+      { method: 'POST' }
+    );
+    setIntegrityResult(res);
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingRestore) return;
+    setErr('');
+    try {
+      await apiFetch('/api/backups/restore', {
+        method: 'POST',
+        body: JSON.stringify({ backupId: pendingRestore.id }),
+      });
+      setMsg(`Database restored from ${pendingRestore.name}. A pre-restore safety snapshot was created first.`);
+      setPendingRestore(null);
+      await loadModeData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+      setPendingRestore(null);
+    }
+  };
+
+  const handleSaveSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    try {
+      const updated = await apiFetch<AppSettings>('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify(settingsForm),
+      });
+      onSettingsUpdated(updated);
+      setMsg('Pharmacy settings saved.');
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const totalExpensesPaisas = report?.expensesByCategory.reduce((a, e) => a + e.total_paisas, 0) || 0;
+  const netSalesPaisas = (report?.salesSummary.net_billed || 0) - (report?.returnsSummary.returns_total || 0);
+  const netCogsPaisas = (report?.salesSummary.cogs || 0) - (report?.returnsSummary.reversed_cogs || 0);
+  const grossProfitPaisas = netSalesPaisas - netCogsPaisas;
+  const netProfitPaisas = grossProfitPaisas - totalExpensesPaisas;
+
+  return (
+    <div className="space-y-4">
+      {(msg || err) && (
+        <div
+          className={`px-4 py-2.5 rounded border text-xs font-medium ${
+            err ? 'bg-red-50 border-red-200 text-red-700' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          {err || msg}
+        </div>
+      )}
+
+      {/* REPORTS & ANALYTICS */}
+      {mode === 'reports' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-1.5 flex flex-wrap items-center justify-between gap-2 no-print">
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => setReportTab('SUMMARY')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+                  reportTab === 'SUMMARY' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+                }`}
+              >
+                Profit, Sales &amp; Tax Summary
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportTab('VELOCITY')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+                  reportTab === 'VELOCITY' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+                }`}
+              >
+                Fast &amp; Slow Moving Analytics
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs pr-2">
+              <div className="flex items-center gap-1 p-1 bg-[#F3F5F9] rounded border border-[#E2E8F0]">
+                {(['daily', 'weekly', 'monthly', 'yearly'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => applyPeriodPreset(p)}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer capitalize ${
+                      periodPreset === p ? 'bg-white text-[#172B4D] shadow-xs' : 'text-[#64748B]'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => {
+                  setPeriodPreset('custom');
+                  setFromDate(e.target.value);
+                }}
+                className="px-2 py-1 border border-[#E2E8F0] rounded"
+              />
+              <span className="text-[#64748B]">to</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => {
+                  setPeriodPreset('custom');
+                  setToDate(e.target.value);
+                }}
+                className="px-2 py-1 border border-[#E2E8F0] rounded"
+              />
+              {report && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        'al_dawa_sales_report.csv',
+                        ['Medicine', 'Generic', 'QtyBase', 'RevenuePKR', 'COGSPKR', 'GrossProfitPKR'],
+                        report.salesByMed.map((m) => [
+                          m.name,
+                          m.generic_name,
+                          m.qty_base,
+                          (m.revenue_paisas / 100).toFixed(2),
+                          (m.cogs_paisas / 100).toFixed(2),
+                          ((m.revenue_paisas - m.cogs_paisas) / 100).toFixed(2),
+                        ])
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#E2E8F0] rounded hover:bg-[#F3F5F9] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-white bg-[#3978D5] rounded hover:bg-[#2D63B5] cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Print
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {report && reportTab === 'SUMMARY' && (
+            <>
+              <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
+                <h3 className="text-sm font-bold text-[#172B4D] mb-3">Profit &amp; Loss Statement ({fromDate} to {toDate})</h3>
+                <div className="grid grid-cols-2 md:grid-cols-6 gap-4 text-xs">
+                  <div>
+                    <div className="text-[#64748B]">Gross Sales</div>
+                    <div className="font-mono font-bold text-[#172B4D] mt-1">{formatPkr(report.salesSummary.gross_sales)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#64748B]">Discounts &amp; Returns</div>
+                    <div className="font-mono font-bold text-[#D97706] mt-1">
+                      -{formatPkr(report.salesSummary.discounts + report.returnsSummary.returns_total)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#64748B]">Purchase Cost (Net)</div>
+                    <div className="font-mono font-bold text-[#172B4D] mt-1">{formatPkr(netCogsPaisas)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#64748B]">Gross Profit</div>
+                    <div className="font-mono font-bold text-[#16A34A] mt-1">{formatPkr(grossProfitPaisas)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#64748B]">Expenses</div>
+                    <div className="font-mono font-bold text-[#DC2626] mt-1">-{formatPkr(totalExpensesPaisas)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#64748B]">Net Profit</div>
+                    <div className={`font-mono font-bold mt-1 ${netProfitPaisas >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                      {formatPkr(netProfitPaisas)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                    <h3 className="text-sm font-bold text-[#172B4D]">Sales &amp; Profit by Medicine</h3>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                      <tr>
+                        <th className="text-left px-4 py-2">Medicine</th>
+                        <th className="text-right px-3 py-2">Sold Tabs</th>
+                        <th className="text-right px-3 py-2">Sales</th>
+                        <th className="text-right px-3 py-2">Cost</th>
+                        <th className="text-right px-4 py-2">Profit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0]">
+                      {report.salesByMed.map((m) => (
+                        <tr key={m.name}>
+                          <td className="px-4 py-2 font-semibold text-[#172B4D]">{m.name}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">{m.qty_base}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">{formatPkr(m.revenue_paisas)}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-[#64748B]">{formatPkr(m.cogs_paisas)}</td>
+                          <td className="px-4 py-2 text-right font-mono tabular-nums font-bold text-[#16A34A]">
+                            {formatPkr(m.revenue_paisas - m.cogs_paisas)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="lg:col-span-5 space-y-4">
+                  <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                    <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                      <h3 className="text-sm font-bold text-[#172B4D]">Payment Method Breakdown</h3>
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                        <tr>
+                          <th className="text-left px-4 py-2">Method</th>
+                          <th className="text-right px-3 py-2">Bills</th>
+                          <th className="text-right px-4 py-2">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {report.paymentMethodBreakdown.map((pm) => (
+                          <tr key={pm.payment_method}>
+                            <td className="px-4 py-2 font-semibold">{pm.payment_method}</td>
+                            <td className="px-3 py-2 text-right font-mono">{pm.count}</td>
+                            <td className="px-4 py-2 text-right font-mono tabular-nums font-semibold">{formatPkr(pm.total_paisas)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                    <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                      <h3 className="text-sm font-bold text-[#172B4D]">Sales by Cashier</h3>
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                        <tr>
+                          <th className="text-left px-4 py-2">Cashier</th>
+                          <th className="text-right px-3 py-2">Bills</th>
+                          <th className="text-right px-4 py-2">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0]">
+                        {report.salesByCashier.map((c) => (
+                          <tr key={c.cashier_name}>
+                            <td className="px-4 py-2 font-semibold">{c.cashier_name}</td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums">{c.invoice_count}</td>
+                            <td className="px-4 py-2 text-right font-mono tabular-nums font-semibold">{formatPkr(c.total_paisas)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {report && reportTab === 'VELOCITY' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                  <h3 className="text-sm font-bold text-[#172B4D]">Fast-Moving Medicines</h3>
+                  <p className="text-xs text-[#64748B]">Highest quantity sold in selected period</p>
+                </div>
+                <table className="w-full text-xs">
+                  <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                    <tr>
+                      <th className="text-left px-4 py-2">Medicine</th>
+                      <th className="text-right px-3 py-2">Sold Tabs</th>
+                      <th className="text-right px-3 py-2">Stock Left</th>
+                      <th className="text-right px-4 py-2">Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {report.fastMoving.length === 0 ? (
+                      <tr><td colSpan={4} className="px-4 py-6 text-center text-[#64748B]">No sales in this period.</td></tr>
+                    ) : (
+                      report.fastMoving.map((m) => (
+                        <tr key={m.id}>
+                          <td className="px-4 py-2 font-semibold text-[#172B4D]">{m.name}</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-[#16A34A]">{m.sold_base}</td>
+                          <td className="px-3 py-2 text-right font-mono">{m.stock_base}</td>
+                          <td className="px-4 py-2 text-right font-mono">{formatPkr(m.revenue_paisas)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                  <h3 className="text-sm font-bold text-[#172B4D]">Slow-Moving Medicines</h3>
+                  <p className="text-xs text-[#64748B]">Lowest unit movement while holding shelf stock</p>
+                </div>
+                <table className="w-full text-xs">
+                  <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                    <tr>
+                      <th className="text-left px-4 py-2">Medicine</th>
+                      <th className="text-right px-3 py-2">Sold Tabs</th>
+                      <th className="text-right px-4 py-2">Stock Held</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {report.slowMoving.map((m) => (
+                      <tr key={m.id}>
+                        <td className="px-4 py-2 font-semibold text-[#172B4D]">{m.name}</td>
+                        <td className="px-3 py-2 text-right font-mono text-[#D97706]">{m.sold_base}</td>
+                        <td className="px-4 py-2 text-right font-mono">{m.stock_base} tabs</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="lg:col-span-12 bg-white border border-[#E2E8F0] rounded-lg p-5">
+                <h3 className="text-sm font-bold text-[#172B4D] mb-3">Sales by Category</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {(() => {
+                    const maxCat = Math.max(1, ...report.categorySales.map((c) => c.revenue_paisas));
+                    return report.categorySales.map((c) => (
+                      <div key={c.category} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="font-medium text-[#172B4D]">{c.category}</span>
+                          <span className="font-mono tabular-nums text-[#172B4D]">{formatPkr(c.revenue_paisas)}</span>
+                        </div>
+                        <div className="h-2 bg-[#F3F5F9] rounded overflow-hidden">
+                          <div
+                            style={{ width: `${Math.max(4, Math.round((c.revenue_paisas / maxCat) * 100))}%` }}
+                            className="h-full bg-[#3978D5] rounded"
+                          />
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* USER MANAGEMENT & AUDIT LOGS SUB-TABS */}
+      {mode === 'users' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-1.5 flex gap-1">
+            <button
+              type="button"
+              onClick={() => setUserTab('USERS')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+                userTab === 'USERS' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+              }`}
+            >
+              Users &amp; Roles
+            </button>
+            <button
+              type="button"
+              onClick={() => setUserTab('AUDIT')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+                userTab === 'AUDIT' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+              }`}
+            >
+              Audit Logs
+            </button>
+          </div>
+
+          {userTab === 'USERS' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                  <h2 className="text-sm font-bold text-[#172B4D]">Pharmacy Users &amp; Access Control</h2>
+                  <p className="text-xs text-[#64748B]">Passwords stored with salted scrypt hashes</p>
+                </div>
+                <table className="w-full text-xs">
+                  <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                    <tr>
+                      <th className="text-left px-4 py-2">User</th>
+                      <th className="text-left px-3 py-2">Role</th>
+                      <th className="text-left px-3 py-2">Last Login</th>
+                      <th className="text-left px-3 py-2">Status</th>
+                      <th className="text-right px-4 py-2">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {users.map((u) => (
+                      <tr key={u.id}>
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-[#172B4D]">{u.fullName}</div>
+                          <div className="font-mono text-[11px] text-[#64748B]">@{u.username}</div>
+                        </td>
+                        <td className="px-3 py-2.5 font-medium">{u.roleName}</td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-[#64748B]">
+                          {u.lastLogin ? u.lastLogin.slice(0, 16).replace('T', ' ') : 'Never'}
+                        </td>
+                        <td className={`px-3 py-2.5 font-semibold ${u.active ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                          {u.active ? 'Active' : 'Disabled'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {u.username !== 'admin' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleUserActive(u)}
+                              className="text-[#3978D5] hover:underline cursor-pointer"
+                            >
+                              {u.active ? 'Disable' : 'Enable'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="lg:col-span-5 space-y-4">
+                <form onSubmit={handleCreateUser} className="bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3 text-xs">
+                  <h3 className="text-sm font-bold text-[#172B4D]">Create User Account</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      required
+                      placeholder="Username"
+                      value={newUser.username}
+                      onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+                      className="px-2.5 py-1.5 border border-[#E2E8F0] rounded"
+                    />
+                    <input
+                      required
+                      placeholder="Full Name"
+                      value={newUser.fullName}
+                      onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })}
+                      className="px-2.5 py-1.5 border border-[#E2E8F0] rounded"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      required
+                      type="password"
+                      placeholder="Password (min 4)"
+                      value={newUser.password}
+                      onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                      className="px-2.5 py-1.5 border border-[#E2E8F0] rounded"
+                    />
+                    <select
+                      value={newUser.roleId}
+                      onChange={(e) => setNewUser({ ...newUser, roleId: e.target.value })}
+                      className="px-2.5 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>{r.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <button type="submit" className="w-full py-2 text-xs font-semibold text-white bg-[#3978D5] rounded cursor-pointer">
+                    Add User
+                  </button>
+                </form>
+
+                <form onSubmit={handleCreateRole} className="bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3 text-xs">
+                  <h3 className="text-sm font-bold text-[#172B4D]">Create Custom Role</h3>
+                  <input
+                    required
+                    placeholder="Role Name (e.g., Inventory Manager)"
+                    value={newRoleName}
+                    onChange={(e) => setNewRoleName(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ALL_PERMS.map((perm) => (
+                      <label key={perm} className="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newRolePerms.includes(perm)}
+                          onChange={(e) => {
+                            if (e.target.checked) setNewRolePerms([...newRolePerms, perm]);
+                            else setNewRolePerms(newRolePerms.filter((p) => p !== perm));
+                          }}
+                        />
+                        <span>{perm}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <button type="submit" className="w-full py-2 text-xs font-semibold text-white bg-[#172B4D] rounded cursor-pointer">
+                    Save Custom Role
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {userTab === 'AUDIT' && (
+            <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                <h2 className="text-sm font-bold text-[#172B4D]">Activity Audit Logs</h2>
+                <p className="text-xs text-[#64748B]">Chronological trail of logins, sales, returns, stock edits, and backups</p>
+              </div>
+              <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0] sticky top-0">
+                    <tr>
+                      <th className="text-left px-4 py-2">Timestamp</th>
+                      <th className="text-left px-3 py-2">User</th>
+                      <th className="text-left px-3 py-2">Action</th>
+                      <th className="text-left px-3 py-2">Entity</th>
+                      <th className="text-left px-4 py-2">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {auditLogs.map((a) => (
+                      <tr key={a.id}>
+                        <td className="px-4 py-2 font-mono text-[11px] text-[#64748B]">{a.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                        <td className="px-3 py-2 font-semibold text-[#172B4D]">{a.username}</td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-[#3978D5]">{a.action}</td>
+                        <td className="px-3 py-2 font-mono text-[11px]">{a.entityType} #{a.entityId}</td>
+                        <td className="px-4 py-2 text-[#64748B]">{a.details}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {mode === 'backup' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-[#172B4D]">Backup &amp; Restore</h2>
+              <p className="text-xs text-[#64748B]">
+                Verified SQLite snapshots · Folder: <span className="font-mono">{settings.backupDirectory}</span>
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCheckIntegrity()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#E2E8F0] rounded hover:bg-[#F3F5F9] cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
+                Check Database Health
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCreateBackup()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
+              >
+                <DatabaseBackup className="w-3.5 h-3.5" />
+                Create Backup Now
+              </button>
+            </div>
+          </div>
+
+          {integrityResult && (
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-3.5 text-xs flex items-center justify-between">
+              <span>
+                SQLite Integrity: <strong className="text-[#16A34A]">{integrityResult.sqliteIntegrity}</strong> · Foreign Key Violations:{' '}
+                <strong>{integrityResult.foreignKeyViolations}</strong>
+              </span>
+              <span className="font-mono text-[#64748B]">{integrityResult.checkedAt}</span>
+            </div>
+          )}
+
+          <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+            <table className="w-full text-xs">
+              <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                <tr>
+                  <th className="text-left px-4 py-2.5">Backup File</th>
+                  <th className="text-left px-3 py-2.5">Type</th>
+                  <th className="text-left px-3 py-2.5">Integrity</th>
+                  <th className="text-right px-3 py-2.5">Size</th>
+                  <th className="text-left px-3 py-2.5">Created At</th>
+                  <th className="text-right px-4 py-2.5">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0]">
+                {backups.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-[#64748B]">
+                      No backups yet. Click "Create Backup Now" to save a snapshot.
+                    </td>
+                  </tr>
+                ) : (
+                  backups.map((b) => (
+                    <tr key={b.id}>
+                      <td className="px-4 py-2.5 font-mono text-[#172B4D]">{b.backupName}</td>
+                      <td className="px-3 py-2.5 font-mono text-[11px]">{b.triggerType}</td>
+                      <td className="px-3 py-2.5 font-semibold text-[#16A34A]">{b.integrityStatus}</td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">{(b.sizeBytes / 1024).toFixed(1)} KB</td>
+                      <td className="px-3 py-2.5 font-mono text-[#64748B]">{b.createdAt.slice(0, 19).replace('T', ' ')}</td>
+                      <td className="px-4 py-2.5 text-right space-x-3">
+                        <a href={`/api/backups/download/${b.id}`} className="text-[#3978D5] hover:underline">
+                          Download
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setPendingRestore({ id: b.id, name: b.backupName })}
+                          className="inline-flex items-center gap-1 text-[#D97706] hover:underline cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Restore
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Restore Confirmation Modal */}
+      {pendingRestore && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B4D]/50 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-md p-5 space-y-3 text-xs">
+            <h3 className="text-sm font-bold text-[#172B4D]">Confirm Database Restore</h3>
+            <p className="text-[#64748B]">
+              You are restoring from <strong className="font-mono text-[#172B4D]">{pendingRestore.name}</strong>.
+              A safety backup of your current database will be saved automatically first.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingRestore(null)}
+                className="px-3.5 py-1.5 border border-[#E2E8F0] rounded text-[#64748B] cursor-pointer"
+              >
+                Cancel (Esc)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmRestore()}
+                className="px-4 py-1.5 font-semibold text-white bg-[#D97706] rounded cursor-pointer"
+              >
+                Confirm Restore
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === 'settings' && (
+        <form ref={settingsFormRef} onSubmit={handleSaveSettings} className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-5">
+          <div>
+            <h2 className="text-base font-bold text-[#172B4D]">Pharmacy &amp; System Settings</h2>
+            <p className="text-xs text-[#64748B]">Receipt branding, thermal printer size, POS rules, and backup folder (Ctrl+S to save)</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div>
+              <label className="block font-semibold mb-1">Pharmacy Name</label>
+              <input
+                value={settingsForm.pharmacyName}
+                onChange={(e) => setSettingsForm({ ...settingsForm, pharmacyName: e.target.value })}
+                className="w-full px-3 py-2 border border-[#E2E8F0] rounded"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Pharmacy Address</label>
+              <input
+                value={settingsForm.pharmacyAddress}
+                onChange={(e) => setSettingsForm({ ...settingsForm, pharmacyAddress: e.target.value })}
+                className="w-full px-3 py-2 border border-[#E2E8F0] rounded"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Phone Number</label>
+              <input
+                value={settingsForm.pharmacyPhone}
+                onChange={(e) => setSettingsForm({ ...settingsForm, pharmacyPhone: e.target.value })}
+                className="w-full px-3 py-2 border border-[#E2E8F0] rounded"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Receipt Size</label>
+              <select
+                value={settingsForm.receiptSize}
+                onChange={(e) => setSettingsForm({ ...settingsForm, receiptSize: e.target.value as '58mm' | '80mm' })}
+                className="w-full px-3 py-2 border border-[#E2E8F0] rounded bg-white"
+              >
+                <option value="80mm">80mm Thermal Roll</option>
+                <option value="58mm">58mm Thermal Roll</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Printer Name</label>
+              <input
+                value={settingsForm.printerName}
+                onChange={(e) => setSettingsForm({ ...settingsForm, printerName: e.target.value })}
+                className="w-full px-3 py-2 border border-[#E2E8F0] rounded"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Backup Directory</label>
+              <input
+                value={settingsForm.backupDirectory}
+                onChange={(e) => setSettingsForm({ ...settingsForm, backupDirectory: e.target.value })}
+                className="w-full px-3 py-2 font-mono border border-[#E2E8F0] rounded"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">Max Discount Limit (%)</label>
+              <input
+                type="number"
+                value={settingsForm.maxDiscountPercent}
+                onChange={(e) => setSettingsForm({ ...settingsForm, maxDiscountPercent: Number(e.target.value) })}
+                className="w-full px-3 py-2 font-mono border border-[#E2E8F0] rounded"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Expiry Alert Horizon (Days)</label>
+              <input
+                type="number"
+                value={settingsForm.expiryAlertDays}
+                onChange={(e) => setSettingsForm({ ...settingsForm, expiryAlertDays: Number(e.target.value) })}
+                className="w-full px-3 py-2 font-mono border border-[#E2E8F0] rounded"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Default Low Stock Base Tabs</label>
+              <input
+                type="number"
+                value={settingsForm.lowStockDefaultThreshold}
+                onChange={(e) => setSettingsForm({ ...settingsForm, lowStockDefaultThreshold: Number(e.target.value) })}
+                className="w-full px-3 py-2 font-mono border border-[#E2E8F0] rounded"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-[#E2E8F0] text-xs">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settingsForm.autoBackupAfterSale}
+                onChange={(e) => setSettingsForm({ ...settingsForm, autoBackupAfterSale: e.target.checked })}
+              />
+              <span>Automatic SQLite snapshot backup after every completed sale</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settingsForm.profitProtectionEnabled}
+                onChange={(e) => setSettingsForm({ ...settingsForm, profitProtectionEnabled: e.target.checked })}
+              />
+              <span>Warn before selling below purchase cost</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settingsForm.allowNegativeStock}
+                onChange={(e) => setSettingsForm({ ...settingsForm, allowNegativeStock: e.target.checked })}
+              />
+              <span>Allow negative stock override (disabled by default)</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settingsForm.allowExpiredSaleOverride}
+                onChange={(e) => setSettingsForm({ ...settingsForm, allowExpiredSaleOverride: e.target.checked })}
+              />
+              <span>Allow authorized expired batch sale override (disabled by default)</span>
+            </label>
+          </div>
+
+          <div className="pt-3 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-[11px] text-[#64748B]">
+              Database file: <span className="font-mono">data/al_dawa_medicos.db</span>
+            </div>
+            <button type="submit" className="px-5 py-2 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer">
+              Save All Settings (Ctrl+S)
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}

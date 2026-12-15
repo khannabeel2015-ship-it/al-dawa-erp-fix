@@ -1,0 +1,2770 @@
+import fs from 'fs';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } from './crypto.ts';
+import {
+  createDatabaseBackup,
+  getDb,
+  restoreDatabaseFromFile,
+  runInTransaction,
+  writeAuditLog,
+} from './db.ts';
+import type { AppSettings, PaymentMethod, PermissionKey, SellingUnit } from '../src/types.ts';
+
+interface AuthedUser {
+  id: number;
+  username: string;
+  fullName: string;
+  roleId: number;
+  roleName: string;
+  permissions: PermissionKey[];
+}
+
+interface AuthedRequest extends Request {
+  user?: AuthedUser;
+}
+
+function getSettingsMap(): AppSettings {
+  const db = getDb();
+  const rows = db.prepare('SELECT key, value FROM application_settings').all() as Array<{ key: string; value: string }>;
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  return {
+    pharmacyName: map.get('pharmacyName') || 'AL-DAWA MEDICOS',
+    pharmacyAddress: map.get('pharmacyAddress') || 'Aqsa Masjid, Main Mominabad Road, Karachi',
+    pharmacyPhone: map.get('pharmacyPhone') || '',
+    pharmacyLogoUrl: map.get('pharmacyLogoUrl') || '/assets/aistudio/WhatsApp_Image_2026-12-14_at_6.13.51_PM_1ff17390.jpeg',
+    receiptSize: (map.get('receiptSize') as '58mm' | '80mm') || '80mm',
+    printerName: map.get('printerName') || 'POS-80 Thermal Receipt Printer',
+    backupDirectory: map.get('backupDirectory') || '',
+    autoBackupAfterSale: map.get('autoBackupAfterSale') !== 'false',
+    autoBackupDaily: map.get('autoBackupDaily') !== 'false',
+    currencyCode: map.get('currencyCode') || 'PKR',
+    dateFormat: map.get('dateFormat') || 'YYYY-MM-DD',
+    maxDiscountPercent: Number(map.get('maxDiscountPercent') ?? '15'),
+    profitProtectionEnabled: map.get('profitProtectionEnabled') !== 'false',
+    allowNegativeStock: map.get('allowNegativeStock') === 'true',
+    allowExpiredSaleOverride: map.get('allowExpiredSaleOverride') === 'true',
+    lowStockDefaultThreshold: Number(map.get('lowStockDefaultThreshold') ?? '100'),
+    expiryAlertDays: Number(map.get('expiryAlertDays') ?? '60'),
+    defaultTaxPercent: Number(map.get('defaultTaxPercent') ?? '0'),
+    theme: 'light',
+    setupCompleted: map.get('setupCompleted') === 'true',
+  };
+}
+
+function loadUserById(userId: number): AuthedUser | null {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT u.id, u.username, u.full_name, u.role_id, u.active, r.name as role_name, r.permissions_json
+       FROM users u JOIN roles r ON u.role_id = r.id WHERE u.id = ?`
+    )
+    .get(userId) as
+    | { id: number; username: string; full_name: string; role_id: number; active: number; role_name: string; permissions_json: string }
+    | undefined;
+  if (!row || row.active !== 1) return null;
+  return {
+    id: row.id,
+    username: row.username,
+    fullName: row.full_name,
+    roleId: row.role_id,
+    roleName: row.role_name,
+    permissions: JSON.parse(row.permissions_json) as PermissionKey[],
+  };
+}
+
+function authMiddleware(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const payload = verifySessionToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+    return;
+  }
+  const user = loadUserById(payload.userId);
+  if (!user) {
+    res.status(401).json({ error: 'Account is inactive or not found.' });
+    return;
+  }
+  req.user = user;
+  next();
+}
+
+function requirePerm(perm: PermissionKey) {
+  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.user.roleName === 'Administrator' || req.user.permissions.includes(perm)) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: `Permission denied: requires '${perm}' capability.` });
+  };
+}
+
+function getUnitFactor(unit: SellingUnit, boxToStrip: number, stripToTablet: number): number {
+  if (unit === 'BOX') return boxToStrip * stripToTablet;
+  if (unit === 'STRIP') return stripToTablet;
+  return 1;
+}
+
+function genSeqRef(prefix: string): string {
+  const ts = Date.now().toString(36).toUpperCase();
+  const rnd = Math.floor(100 + Math.random() * 900);
+  return `${prefix}-${ts}-${rnd}`;
+}
+
+export function createApiRouter(): express.Router {
+  const router = express.Router();
+
+  // --- AUTH ---
+  router.post('/auth/login', (req: Request, res: Response) => {
+    const { username, password } = req.body as { username?: string; password?: string };
+    if (!username || !password) {
+      res.status(400).json({ error: 'Username and password are required.' });
+      return;
+    }
+    const db = getDb();
+    const row = db
+      .prepare(
+        `SELECT u.id, u.username, u.full_name, u.password_hash, u.role_id, u.active, r.name as role_name, r.permissions_json
+         FROM users u JOIN roles r ON u.role_id = r.id WHERE lower(u.username) = lower(?)`
+      )
+      .get(username.trim()) as
+      | {
+          id: number;
+          username: string;
+          full_name: string;
+          password_hash: string;
+          role_id: number;
+          active: number;
+          role_name: string;
+          permissions_json: string;
+        }
+      | undefined;
+
+    if (!row || !verifyPassword(password, row.password_hash)) {
+      res.status(401).json({ error: 'Invalid username or password.' });
+      return;
+    }
+    if (row.active !== 1) {
+      res.status(403).json({ error: 'This user account is deactivated.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(nowIso, row.id);
+    writeAuditLog(db, row.id, row.username, 'USER_LOGIN', 'user', row.id, `Signed in (${row.role_name})`);
+
+    const token = signSessionToken({ userId: row.id, username: row.username, roleId: row.role_id });
+    res.json({
+      token,
+      user: {
+        id: row.id,
+        username: row.username,
+        fullName: row.full_name,
+        roleId: row.role_id,
+        roleName: row.role_name,
+        permissions: JSON.parse(row.permissions_json),
+        lastLogin: nowIso,
+      },
+      settings: getSettingsMap(),
+    });
+  });
+
+  router.get('/auth/me', authMiddleware, (req: AuthedRequest, res: Response) => {
+    res.json({ user: req.user, settings: getSettingsMap() });
+  });
+
+  router.post('/auth/logout', authMiddleware, (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    if (req.user) {
+      writeAuditLog(db, req.user.id, req.user.username, 'USER_LOGOUT', 'user', req.user.id, 'User signed out');
+    }
+    res.json({ ok: true });
+  });
+
+  // Protect all remaining routes
+  router.use(authMiddleware);
+
+  // --- SETTINGS ---
+  router.get('/settings', (_req: AuthedRequest, res: Response) => {
+    res.json(getSettingsMap());
+  });
+
+  router.put('/settings', requirePerm('settings'), (req: AuthedRequest, res: Response) => {
+    const body = req.body as Partial<AppSettings>;
+    const allowedKeys: Array<keyof AppSettings> = [
+      'pharmacyName',
+      'pharmacyAddress',
+      'pharmacyPhone',
+      'pharmacyLogoUrl',
+      'receiptSize',
+      'printerName',
+      'backupDirectory',
+      'autoBackupAfterSale',
+      'autoBackupDaily',
+      'currencyCode',
+      'dateFormat',
+      'maxDiscountPercent',
+      'profitProtectionEnabled',
+      'allowNegativeStock',
+      'allowExpiredSaleOverride',
+      'lowStockDefaultThreshold',
+      'expiryAlertDays',
+      'defaultTaxPercent',
+      'setupCompleted',
+    ];
+
+    runInTransaction((tx) => {
+      const stmt = tx.prepare(
+        `INSERT INTO application_settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      );
+      for (const k of allowedKeys) {
+        if (body[k] !== undefined) {
+          stmt.run(k, String(body[k]));
+        }
+      }
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_SETTINGS', 'settings', 'app', 'Updated application settings');
+    });
+    res.json(getSettingsMap());
+  });
+
+  // --- DASHBOARD ---
+  router.get('/dashboard', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const settings = getSettingsMap();
+    const preset = String(req.query.preset || 'today');
+    const today = new Date();
+    const todayStr = today.toISOString().slice(0, 10);
+
+    let fromDate = todayStr;
+    let toDate = todayStr;
+    if (preset === 'yesterday') {
+      const y = new Date(today.getTime() - 86400000).toISOString().slice(0, 10);
+      fromDate = y;
+      toDate = y;
+    } else if (preset === 'week') {
+      fromDate = new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+    } else if (preset === 'month') {
+      fromDate = `${todayStr.slice(0, 7)}-01`;
+    } else if (preset === 'custom' && req.query.from && req.query.to) {
+      fromDate = String(req.query.from);
+      toDate = String(req.query.to);
+    }
+
+    const salesAgg = db
+      .prepare(
+        `SELECT COALESCE(SUM(grand_total_paisas), 0) as total_sales,
+                COALESCE(SUM(total_cogs_paisas), 0) as total_cogs
+         FROM sales WHERE sale_date BETWEEN ? AND ?`
+      )
+      .get(fromDate, toDate) as { total_sales: number; total_cogs: number };
+
+    const returnsAgg = db
+      .prepare(
+        `SELECT COALESCE(SUM(sr.total_paisas), 0) as total_returns,
+                COALESCE(SUM(sri.cogs_reversed_paisas), 0) as reversed_cogs
+         FROM sales_returns sr
+         LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
+         WHERE sr.return_date BETWEEN ? AND ?`
+      )
+      .get(fromDate, toDate) as { total_returns: number; reversed_cogs: number };
+
+    const purchasesAgg = db
+      .prepare(`SELECT COALESCE(SUM(total_paisas), 0) as total_purchases FROM purchases WHERE purchase_date BETWEEN ? AND ?`)
+      .get(fromDate, toDate) as { total_purchases: number };
+
+    const expensesAgg = db
+      .prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as total_expenses FROM expenses WHERE expense_date BETWEEN ? AND ?`)
+      .get(fromDate, toDate) as { total_expenses: number };
+
+    const cashInHandRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END), 0) as cash_balance
+         FROM cashbook WHERE payment_method = 'CASH'`
+      )
+      .get() as { cash_balance: number };
+
+    const receivablesRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(c.opening_balance_paisas + COALESCE(tx.net_delta, 0)), 0) as total_receivables
+         FROM customers c
+         LEFT JOIN (
+           SELECT customer_id, SUM(debit_paisas - credit_paisas) as net_delta
+           FROM customer_transactions WHERE tx_type != 'OPENING'
+           GROUP BY customer_id
+         ) tx ON tx.customer_id = c.id`
+      )
+      .get() as { total_receivables: number };
+
+    const payablesRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(s.opening_payable_paisas + COALESCE(tx.net_delta, 0)), 0) as total_payables
+         FROM suppliers s
+         LEFT JOIN (
+           SELECT supplier_id, SUM(credit_paisas - debit_paisas) as net_delta
+           FROM supplier_transactions WHERE tx_type != 'OPENING'
+           GROUP BY supplier_id
+         ) tx ON tx.supplier_id = s.id`
+      )
+      .get() as { total_payables: number };
+
+    const medStocks = db
+      .prepare(
+        `SELECT m.id, m.min_stock_base,
+                COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND b.expiry_date >= ? THEN b.qty_base ELSE 0 END), 0) as active_stock,
+                COALESCE(SUM(CASE WHEN b.status = 'ACTIVE' AND b.expiry_date >= ? THEN ROUND(b.qty_base * b.cost_per_base_x100 / 100.0) ELSE 0 END), 0) as val_paisas
+         FROM medicines m
+         LEFT JOIN medicine_batches b ON b.medicine_id = m.id
+         WHERE m.status = 'ACTIVE'
+         GROUP BY m.id`
+      )
+      .all(todayStr, todayStr) as Array<{ id: number; min_stock_base: number; active_stock: number; val_paisas: number }>;
+
+    let lowStockCount = 0;
+    let outOfStockCount = 0;
+    let healthyCount = 0;
+    let totalValuationPaisas = 0;
+    for (const ms of medStocks) {
+      totalValuationPaisas += ms.val_paisas;
+      if (ms.active_stock <= 0) {
+        outOfStockCount++;
+      } else if (ms.active_stock <= ms.min_stock_base) {
+        lowStockCount++;
+      } else {
+        healthyCount++;
+      }
+    }
+
+    const alertHorizon = new Date(today.getTime() + settings.expiryAlertDays * 86400000).toISOString().slice(0, 10);
+    const expiryCounts = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN qty_base > 0 AND expiry_date < ? THEN 1 ELSE 0 END), 0) as expired_cnt,
+           COALESCE(SUM(CASE WHEN qty_base > 0 AND expiry_date >= ? AND expiry_date <= ? THEN 1 ELSE 0 END), 0) as soon_cnt
+         FROM medicine_batches WHERE status IN ('ACTIVE', 'EXPIRED')`
+      )
+      .get(todayStr, todayStr, alertHorizon) as { expired_cnt: number; soon_cnt: number };
+
+    const recentSalesRows = db
+      .prepare(
+        `SELECT s.*, c.name as customer_name, c.phone as customer_phone, u.full_name as cashier_name
+         FROM sales s
+         JOIN customers c ON s.customer_id = c.id
+         JOIN users u ON s.user_id = u.id
+         ORDER BY s.id DESC LIMIT 8`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const recentPurchaseRows = db
+      .prepare(
+        `SELECT p.*, s.name as supplier_name, u.full_name as created_by
+         FROM purchases p
+         JOIN suppliers s ON p.supplier_id = s.id
+         JOIN users u ON p.user_id = u.id
+         ORDER BY p.id DESC LIMIT 8`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    // 7-day sales chart series
+    const salesSeries: Array<{ label: string; salesPaisas: number; profitPaisas: number }> = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10);
+      const dayRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(grand_total_paisas), 0) as s, COALESCE(SUM(total_cogs_paisas), 0) as c
+           FROM sales WHERE sale_date = ?`
+        )
+        .get(d) as { s: number; c: number };
+      salesSeries.push({
+        label: d.slice(5),
+        salesPaisas: dayRow.s,
+        profitPaisas: dayRow.s - dayRow.c,
+      });
+    }
+
+    // Last 6 months performance series
+    const monthlySeries: Array<{ month: string; salesPaisas: number; purchasesPaisas: number; expensesPaisas: number }> = [];
+    for (let m = 5; m >= 0; m--) {
+      const dt = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - m, 1));
+      const ym = dt.toISOString().slice(0, 7);
+      const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE substr(sale_date, 1, 7) = ?`).get(ym) as { v: number };
+      const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE substr(purchase_date, 1, 7) = ?`).get(ym) as { v: number };
+      const eRow = db.prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as v FROM expenses WHERE substr(expense_date, 1, 7) = ?`).get(ym) as { v: number };
+      monthlySeries.push({
+        month: ym,
+        salesPaisas: sRow.v,
+        purchasesPaisas: pRow.v,
+        expensesPaisas: eRow.v,
+      });
+    }
+
+    const netSales = salesAgg.total_sales - returnsAgg.total_returns;
+    const netCogs = salesAgg.total_cogs - returnsAgg.reversed_cogs;
+    const grossProfitPaisas = netSales - netCogs;
+    const netProfitPaisas = grossProfitPaisas - expensesAgg.total_expenses;
+
+    res.json({
+      salesTotalPaisas: netSales,
+      grossProfitPaisas,
+      netProfitPaisas,
+      purchasesTotalPaisas: purchasesAgg.total_purchases,
+      cashInHandPaisas: cashInHandRow.cash_balance,
+      customerReceivablesPaisas: Math.max(0, receivablesRow.total_receivables),
+      supplierPayablesPaisas: Math.max(0, payablesRow.total_payables),
+      expensesTotalPaisas: expensesAgg.total_expenses,
+      totalMedicines: medStocks.length,
+      lowStockCount,
+      expiringSoonCount: expiryCounts.soon_cnt,
+      expiredCount: expiryCounts.expired_cnt,
+      outOfStockCount,
+      recentSales: recentSalesRows.map(mapSaleRow),
+      recentPurchases: recentPurchaseRows.map((r) => ({
+        id: Number(r.id),
+        purchaseNo: String(r.purchase_no),
+        supplierId: Number(r.supplier_id),
+        supplierName: String(r.supplier_name),
+        supplierInvoiceNo: String(r.supplier_invoice_no),
+        purchaseDate: String(r.purchase_date),
+        subtotalPaisas: Number(r.subtotal_paisas),
+        discountPaisas: Number(r.discount_paisas),
+        taxPaisas: Number(r.tax_paisas),
+        totalPaisas: Number(r.total_paisas),
+        paidPaisas: Number(r.paid_paisas),
+        outstandingPaisas: Math.max(0, Number(r.total_paisas) - Number(r.paid_paisas)),
+        paymentMethod: String(r.payment_method),
+        notes: String(r.notes || ''),
+        userId: Number(r.user_id),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+      })),
+      salesSeries,
+      monthlySeries,
+      inventoryOverview: {
+        healthyCount,
+        lowStockCount,
+        outOfStockCount,
+        totalValuationPaisas,
+      },
+    });
+  });
+
+  // --- MEDICINES, CATEGORIES, MANUFACTURERS ---
+  router.get('/medicines/meta', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const categories = db.prepare('SELECT id, name FROM medicine_categories ORDER BY name').all();
+    const manufacturers = db.prepare('SELECT id, name FROM manufacturers ORDER BY name').all();
+    res.json({ categories, manufacturers });
+  });
+
+  router.post('/medicines/categories', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) {
+      res.status(400).json({ error: 'Category name is required.' });
+      return;
+    }
+    const db = getDb();
+    const result = db.prepare('INSERT OR IGNORE INTO medicine_categories (name) VALUES (?)').run(name.trim());
+    res.json({ id: Number(result.lastInsertRowid), name: name.trim() });
+  });
+
+  router.post('/medicines/manufacturers', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) {
+      res.status(400).json({ error: 'Manufacturer name is required.' });
+      return;
+    }
+    const db = getDb();
+    const result = db.prepare('INSERT OR IGNORE INTO manufacturers (name) VALUES (?)').run(name.trim());
+    res.json({ id: Number(result.lastInsertRowid), name: name.trim() });
+  });
+
+  router.get('/medicines', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const q = String(req.query.q || '').trim();
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    let where = '1=1';
+    const params: string[] = [];
+    if (q) {
+      where = '(lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
+      const pat = `%${q}%`;
+      params.push(pat, pat, pat, pat);
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT m.*,
+                COALESCE(c.name, 'General') as category_name,
+                COALESCE(mf.name, '-') as manufacturer_name,
+                COALESCE(s.name, '-') as default_supplier_name,
+                COALESCE((SELECT SUM(b.qty_base) FROM medicine_batches b WHERE b.medicine_id = m.id AND b.status = 'ACTIVE' AND b.expiry_date >= ?), 0) as total_stock_base,
+                (SELECT MIN(b.expiry_date) FROM medicine_batches b WHERE b.medicine_id = m.id AND b.status = 'ACTIVE' AND b.qty_base > 0 AND b.expiry_date >= ?) as nearest_expiry
+         FROM medicines m
+         LEFT JOIN medicine_categories c ON m.category_id = c.id
+         LEFT JOIN manufacturers mf ON m.manufacturer_id = mf.id
+         LEFT JOIN suppliers s ON m.default_supplier_id = s.id
+         WHERE ${where}
+         ORDER BY m.name ASC`
+      )
+      .all(todayStr, todayStr, ...params) as Array<Record<string, unknown>>;
+
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        name: String(r.name),
+        genericName: String(r.generic_name),
+        strength: String(r.strength || ''),
+        dosageForm: String(r.dosage_form || 'Tablet'),
+        brand: String(r.brand),
+        manufacturerId: r.manufacturer_id ? Number(r.manufacturer_id) : null,
+        manufacturerName: String(r.manufacturer_name),
+        categoryId: r.category_id ? Number(r.category_id) : null,
+        categoryName: String(r.category_name),
+        barcode: String(r.barcode),
+        description: String(r.description),
+        purchasePricePaisas: Number(r.purchase_price_paisas),
+        tabletPricePaisas: Number(r.tablet_price_paisas),
+        stripPricePaisas: Number(r.strip_price_paisas),
+        boxPricePaisas: Number(r.box_price_paisas),
+        boxToStrip: Number(r.box_to_strip),
+        stripToTablet: Number(r.strip_to_tablet),
+        defaultSupplierId: r.default_supplier_id ? Number(r.default_supplier_id) : null,
+        defaultSupplierName: String(r.default_supplier_name),
+        minStockBase: Number(r.min_stock_base),
+        rackLocation: String(r.rack_location),
+        taxPercent: Number(r.tax_percent),
+        status: String(r.status),
+        totalStockBase: Number(r.total_stock_base),
+        nearestExpiry: r.nearest_expiry ? String(r.nearest_expiry) : null,
+      }))
+    );
+  });
+
+  router.post('/medicines', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
+    const body = req.body as Record<string, unknown>;
+    const name = String(body.name || '').trim();
+    const barcode = String(body.barcode || '').trim();
+    const boxToStrip = Math.max(1, Number(body.boxToStrip || 1));
+    const stripToTablet = Math.max(1, Number(body.stripToTablet || 1));
+
+    if (!name || !barcode) {
+      res.status(400).json({ error: 'Medicine name and barcode are required.' });
+      return;
+    }
+
+    try {
+      const createdId = runInTransaction((tx) => {
+        const dup = tx
+          .prepare('SELECT id, name FROM medicines WHERE barcode = ? OR lower(name) = lower(?)')
+          .get(barcode, name) as { id: number; name: string } | undefined;
+        if (dup) {
+          throw new Error(`Duplicate medicine detected (${dup.name} / Barcode ${barcode}).`);
+        }
+
+        const r = tx
+          .prepare(
+            `INSERT INTO medicines (
+              name, generic_name, strength, dosage_form, brand, manufacturer_id, category_id, barcode, description,
+              purchase_price_paisas, tablet_price_paisas, strip_price_paisas, box_price_paisas,
+              box_to_strip, strip_to_tablet, default_supplier_id, min_stock_base, rack_location, tax_percent, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            name,
+            String(body.genericName || '').trim(),
+            String(body.strength || '').trim(),
+            String(body.dosageForm || 'Tablet').trim(),
+            String(body.brand || '').trim(),
+            body.manufacturerId ? Number(body.manufacturerId) : null,
+            body.categoryId ? Number(body.categoryId) : null,
+            barcode,
+            String(body.description || '').trim(),
+            Math.round(Number(body.purchasePricePaisas || 0)),
+            Math.round(Number(body.tabletPricePaisas || 0)),
+            Math.round(Number(body.stripPricePaisas || 0)),
+            Math.round(Number(body.boxPricePaisas || 0)),
+            boxToStrip,
+            stripToTablet,
+            body.defaultSupplierId ? Number(body.defaultSupplierId) : null,
+            Math.max(0, Math.round(Number(body.minStockBase || 100))),
+            String(body.rackLocation || '').trim(),
+            Number(body.taxPercent || 0),
+            String(body.status || 'ACTIVE'),
+            new Date().toISOString()
+          );
+        const newId = Number(r.lastInsertRowid);
+
+        // Optional opening batch
+        const openQtyBoxes = Number(body.openingBoxes || 0);
+        const openBatchNo = String(body.openingBatchNumber || '').trim();
+        const openExpiry = String(body.openingExpiryDate || '').trim();
+        if (openQtyBoxes > 0 && openBatchNo && openExpiry) {
+          const basePerBox = boxToStrip * stripToTablet;
+          const qtyBase = Math.round(openQtyBoxes * basePerBox);
+          const costBox = Math.round(Number(body.purchasePricePaisas || 0));
+          const costPerBaseX100 = Math.round((costBox * 100) / basePerBox);
+          const br = tx
+            .prepare(
+              `INSERT INTO medicine_batches (
+                medicine_id, batch_number, mfg_date, expiry_date, purchase_cost_paisas,
+                cost_per_base_x100, initial_qty_base, qty_base, supplier_id, status, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`
+            )
+            .run(
+              newId,
+              openBatchNo,
+              String(body.openingMfgDate || ''),
+              openExpiry,
+              costBox,
+              costPerBaseX100,
+              qtyBase,
+              qtyBase,
+              body.defaultSupplierId ? Number(body.defaultSupplierId) : null,
+              new Date().toISOString()
+            );
+          tx.prepare(
+            `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
+             VALUES (?, ?, 'OPENING', ?, ?, 'MEDICINE_CREATE', ?, 'Opening stock batch on medicine creation', ?, ?)`
+          ).run(newId, Number(br.lastInsertRowid), qtyBase, qtyBase, openBatchNo, req.user!.id, new Date().toISOString());
+        }
+
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'CREATE_MEDICINE', 'medicine', newId, `Added medicine ${name}`);
+        return newId;
+      });
+      res.status(201).json({ id: createdId });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.put('/medicines/:id', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const body = req.body as Record<string, unknown>;
+    const name = String(body.name || '').trim();
+    const barcode = String(body.barcode || '').trim();
+    const boxToStrip = Math.max(1, Number(body.boxToStrip || 1));
+    const stripToTablet = Math.max(1, Number(body.stripToTablet || 1));
+
+    if (!name || !barcode) {
+      res.status(400).json({ error: 'Medicine name and barcode are required.' });
+      return;
+    }
+
+    try {
+      runInTransaction((tx) => {
+        const dup = tx
+          .prepare('SELECT id FROM medicines WHERE (barcode = ? OR lower(name) = lower(?)) AND id != ?')
+          .get(barcode, name, id) as { id: number } | undefined;
+        if (dup) {
+          throw new Error('Another medicine already uses this name or barcode.');
+        }
+
+        tx.prepare(
+          `UPDATE medicines SET
+            name = ?, generic_name = ?, strength = ?, dosage_form = ?, brand = ?, manufacturer_id = ?, category_id = ?,
+            barcode = ?, description = ?, purchase_price_paisas = ?, tablet_price_paisas = ?,
+            strip_price_paisas = ?, box_price_paisas = ?, box_to_strip = ?, strip_to_tablet = ?,
+            default_supplier_id = ?, min_stock_base = ?, rack_location = ?, tax_percent = ?, status = ?
+           WHERE id = ?`
+        ).run(
+          name,
+          String(body.genericName || '').trim(),
+          String(body.strength || '').trim(),
+          String(body.dosageForm || 'Tablet').trim(),
+          String(body.brand || '').trim(),
+          body.manufacturerId ? Number(body.manufacturerId) : null,
+          body.categoryId ? Number(body.categoryId) : null,
+          barcode,
+          String(body.description || '').trim(),
+          Math.round(Number(body.purchasePricePaisas || 0)),
+          Math.round(Number(body.tabletPricePaisas || 0)),
+          Math.round(Number(body.stripPricePaisas || 0)),
+          Math.round(Number(body.boxPricePaisas || 0)),
+          boxToStrip,
+          stripToTablet,
+          body.defaultSupplierId ? Number(body.defaultSupplierId) : null,
+          Math.max(0, Math.round(Number(body.minStockBase || 100))),
+          String(body.rackLocation || '').trim(),
+          Number(body.taxPercent || 0),
+          String(body.status || 'ACTIVE'),
+          id
+        );
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_MEDICINE', 'medicine', id, `Updated medicine ${name}`);
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.delete('/medicines/:id', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    try {
+      runInTransaction((tx) => {
+        const usedInSales = (tx.prepare('SELECT COUNT(*) as c FROM sale_items WHERE medicine_id = ?').get(id) as { c: number }).c;
+        const usedInPurchases = (tx.prepare('SELECT COUNT(*) as c FROM purchase_items WHERE medicine_id = ?').get(id) as { c: number }).c;
+        const hasStock = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as q FROM medicine_batches WHERE medicine_id = ?').get(id) as { q: number }).q;
+        if (usedInSales > 0 || usedInPurchases > 0 || hasStock > 0) {
+          throw new Error('Cannot delete a medicine with existing stock or transaction history. Mark it Inactive instead.');
+        }
+        tx.prepare('DELETE FROM stock_movements WHERE medicine_id = ?').run(id);
+        tx.prepare('DELETE FROM medicine_batches WHERE medicine_id = ?').run(id);
+        tx.prepare('DELETE FROM medicines WHERE id = ?').run(id);
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'DELETE_MEDICINE', 'medicine', id, `Deleted medicine #${id}`);
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/medicines/import-csv', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
+    const { rows } = req.body as { rows?: Array<Record<string, string>> };
+    if (!Array.isArray(rows) || rows.length === 0) {
+      res.status(400).json({ error: 'No CSV rows supplied.' });
+      return;
+    }
+
+    let imported = 0;
+    let skipped = 0;
+    runInTransaction((tx) => {
+      for (const r of rows) {
+        const name = (r.name || r.Name || '').trim();
+        const barcode = (r.barcode || r.Barcode || '').trim();
+        if (!name || !barcode) {
+          skipped++;
+          continue;
+        }
+        const dup = tx.prepare('SELECT id FROM medicines WHERE barcode = ? OR lower(name) = lower(?)').get(barcode, name);
+        if (dup) {
+          skipped++;
+          continue;
+        }
+        tx.prepare(
+          `INSERT INTO medicines (
+            name, generic_name, strength, dosage_form, brand, barcode, purchase_price_paisas, tablet_price_paisas,
+            strip_price_paisas, box_price_paisas, box_to_strip, strip_to_tablet, min_stock_base, rack_location, status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`
+        ).run(
+          name,
+          (r.genericName || r.generic_name || '').trim(),
+          (r.strength || '').trim(),
+          (r.dosageForm || r.dosage_form || 'Tablet').trim(),
+          (r.brand || '').trim(),
+          barcode,
+          Math.round(Number(r.purchasePrice || 0) * 100),
+          Math.round(Number(r.tabletPrice || 0) * 100),
+          Math.round(Number(r.stripPrice || 0) * 100),
+          Math.round(Number(r.boxPrice || 0) * 100),
+          Math.max(1, Number(r.boxToStrip || 10)),
+          Math.max(1, Number(r.stripToTablet || 10)),
+          Math.max(0, Number(r.minStockBase || 100)),
+          (r.rackLocation || '').trim(),
+          new Date().toISOString()
+        );
+        imported++;
+      }
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'CSV_IMPORT_MEDICINES', 'medicine', 'bulk', `Imported ${imported}, skipped ${skipped}`);
+    });
+    res.json({ imported, skipped });
+  });
+
+  // --- BATCHES, EXPIRY & STOCK ADJUSTMENTS ---
+  router.get('/batches', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const medicineId = req.query.medicineId ? Number(req.query.medicineId) : null;
+    const rows = db
+      .prepare(
+        `SELECT b.*, m.name as medicine_name, m.generic_name, COALESCE(s.name, '-') as supplier_name
+         FROM medicine_batches b
+         JOIN medicines m ON b.medicine_id = m.id
+         LEFT JOIN suppliers s ON b.supplier_id = s.id
+         ${medicineId ? 'WHERE b.medicine_id = ?' : ''}
+         ORDER BY b.expiry_date ASC, b.id ASC`
+      )
+      .all(...(medicineId ? [medicineId] : [])) as Array<Record<string, unknown>>;
+
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        medicineId: Number(r.medicine_id),
+        medicineName: String(r.medicine_name),
+        genericName: String(r.generic_name),
+        batchNumber: String(r.batch_number),
+        mfgDate: String(r.mfg_date),
+        expiryDate: String(r.expiry_date),
+        purchaseCostPaisas: Number(r.purchase_cost_paisas),
+        costPerBaseX100: Number(r.cost_per_base_x100),
+        initialQtyBase: Number(r.initial_qty_base),
+        qtyBase: Number(r.qty_base),
+        supplierId: r.supplier_id ? Number(r.supplier_id) : null,
+        supplierName: String(r.supplier_name),
+        purchaseId: r.purchase_id ? Number(r.purchase_id) : null,
+        status: String(r.status),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/batches/expiry-action', requirePerm('stock_adjustment'), (req: AuthedRequest, res: Response) => {
+    const { batchId, action, notes } = req.body as { batchId?: number; action?: 'QUARANTINE' | 'WRITEOFF'; notes?: string };
+    if (!batchId || !action) {
+      res.status(400).json({ error: 'Batch and action are required.' });
+      return;
+    }
+
+    try {
+      runInTransaction((tx) => {
+        const batch = tx.prepare('SELECT * FROM medicine_batches WHERE id = ?').get(batchId) as
+          | { id: number; medicine_id: number; batch_number: string; qty_base: number; status: string }
+          | undefined;
+        if (!batch) throw new Error('Batch not found.');
+
+        if (action === 'QUARANTINE') {
+          tx.prepare("UPDATE medicine_batches SET status = 'QUARANTINE' WHERE id = ?").run(batchId);
+          writeAuditLog(tx, req.user!.id, req.user!.username, 'QUARANTINE_BATCH', 'batch', batchId, `Quarantined batch ${batch.batch_number}`);
+        } else {
+          const deduct = batch.qty_base;
+          tx.prepare("UPDATE medicine_batches SET qty_base = 0, status = 'EXPIRED' WHERE id = ?").run(batchId);
+          const rem = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
+          tx.prepare(
+            `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
+             VALUES (?, ?, 'EXPIRY_WRITEOFF', ?, ?, 'EXPIRY', ?, ?, ?, ?)`
+          ).run(batch.medicine_id, batchId, -deduct, rem, batch.batch_number, notes || 'Expired stock write-off', req.user!.id, new Date().toISOString());
+          writeAuditLog(tx, req.user!.id, req.user!.username, 'EXPIRY_WRITEOFF', 'batch', batchId, `Wrote off ${deduct} base units of ${batch.batch_number}`);
+        }
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/stock-movements', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT sm.*, m.name as medicine_name, COALESCE(b.batch_number, '-') as batch_number, COALESCE(u.full_name, 'System') as created_by
+         FROM stock_movements sm
+         JOIN medicines m ON sm.medicine_id = m.id
+         LEFT JOIN medicine_batches b ON sm.batch_id = b.id
+         LEFT JOIN users u ON sm.user_id = u.id
+         ORDER BY sm.id DESC LIMIT 200`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        medicineId: Number(r.medicine_id),
+        medicineName: String(r.medicine_name),
+        batchId: r.batch_id ? Number(r.batch_id) : null,
+        batchNumber: String(r.batch_number),
+        movementType: String(r.movement_type),
+        qtyDeltaBase: Number(r.qty_delta_base),
+        balanceAfterBase: Number(r.balance_after_base),
+        referenceType: String(r.reference_type),
+        referenceId: String(r.reference_id),
+        notes: String(r.notes),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/stock-adjustments', requirePerm('stock_adjustment'), (req: AuthedRequest, res: Response) => {
+    const { batchId, adjustmentType, unit, qty, reason } = req.body as {
+      batchId?: number;
+      adjustmentType?: 'ADD' | 'DEDUCT';
+      unit?: SellingUnit;
+      qty?: number;
+      reason?: string;
+    };
+    if (!batchId || !adjustmentType || !unit || !qty || qty <= 0) {
+      res.status(400).json({ error: 'Valid batch, adjustment type, unit, and positive quantity are required.' });
+      return;
+    }
+
+    try {
+      runInTransaction((tx) => {
+        const batch = tx
+          .prepare(
+            `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.name as med_name
+             FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
+          )
+          .get(batchId) as
+          | { id: number; medicine_id: number; batch_number: string; qty_base: number; box_to_strip: number; strip_to_tablet: number; med_name: string }
+          | undefined;
+        if (!batch) throw new Error('Batch not found.');
+
+        const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
+        const delta = Math.round(qty * factor) * (adjustmentType === 'ADD' ? 1 : -1);
+        const settings = getSettingsMap();
+        if (batch.qty_base + delta < 0 && !settings.allowNegativeStock) {
+          throw new Error(`Insufficient stock in batch ${batch.batch_number}. Available: ${batch.qty_base} base units.`);
+        }
+
+        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base + ? WHERE id = ?').run(delta, batchId);
+        const totalAfter = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
+
+        tx.prepare(
+          `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
+           VALUES (?, ?, 'ADJUSTMENT', ?, ?, 'ADJUSTMENT', ?, ?, ?, ?)`
+        ).run(
+          batch.medicine_id,
+          batchId,
+          delta,
+          totalAfter,
+          batch.batch_number,
+          reason || `Manual ${adjustmentType} (${qty} ${unit})`,
+          req.user!.id,
+          new Date().toISOString()
+        );
+        writeAuditLog(
+          tx,
+          req.user!.id,
+          req.user!.username,
+          'STOCK_ADJUSTMENT',
+          'batch',
+          batchId,
+          `${batch.med_name} (${batch.batch_number}): ${delta > 0 ? '+' : ''}${delta} base units. Reason: ${reason || '-'}`
+        );
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- POS HELD SALES ---
+  router.get('/pos/held', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT h.*, c.name as customer_name FROM held_sales h
+         JOIN customers c ON h.customer_id = c.id ORDER BY h.id DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        holdRef: String(r.hold_ref),
+        customerId: Number(r.customer_id),
+        customerName: String(r.customer_name),
+        discountPercent: Number(r.discount_percent),
+        notes: String(r.notes),
+        items: JSON.parse(String(r.items_json)),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/pos/held', requirePerm('pos'), (req: AuthedRequest, res: Response) => {
+    const { customerId, discountPercent, notes, items } = req.body as {
+      customerId?: number;
+      discountPercent?: number;
+      notes?: string;
+      items?: unknown[];
+    };
+    if (!Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ error: 'Cannot hold an empty cart.' });
+      return;
+    }
+    const db = getDb();
+    const holdRef = genSeqRef('HOLD');
+    const r = db
+      .prepare('INSERT INTO held_sales (hold_ref, customer_id, discount_percent, notes, items_json, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(holdRef, Number(customerId || 1), Number(discountPercent || 0), notes || '', JSON.stringify(items), req.user!.id, new Date().toISOString());
+    res.status(201).json({ id: Number(r.lastInsertRowid), holdRef });
+  });
+
+  router.delete('/pos/held/:id', requirePerm('pos'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    db.prepare('DELETE FROM held_sales WHERE id = ?').run(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  // --- POS SALE COMPLETION ---
+  router.post('/sales', requirePerm('pos'), (req: AuthedRequest, res: Response) => {
+    const body = req.body as {
+      customerId: number;
+      discountPercent: number;
+      paidPaisas: number;
+      paymentMethod: PaymentMethod;
+      paymentSplit?: { cashPaisas: number; cardPaisas: number; bankPaisas: number };
+      notes?: string;
+      allowProfitOverride?: boolean;
+      items: Array<{
+        medicineId: number;
+        unit: SellingUnit;
+        qty: number;
+        lineDiscountPaisas?: number;
+      }>;
+    };
+
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      res.status(400).json({ error: 'Cart is empty.' });
+      return;
+    }
+
+    const settings = getSettingsMap();
+    const discountPercent = Math.max(0, Number(body.discountPercent || 0));
+    if (discountPercent > settings.maxDiscountPercent) {
+      res.status(400).json({ error: `Discount ${discountPercent}% exceeds configured maximum limit of ${settings.maxDiscountPercent}%.` });
+      return;
+    }
+
+    try {
+      const createdSale = runInTransaction((tx) => {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const nowIso = new Date().toISOString();
+
+        const customer = tx.prepare('SELECT * FROM customers WHERE id = ?').get(body.customerId) as
+          | { id: number; name: string; is_walk_in: number; opening_balance_paisas: number; credit_limit_paisas: number }
+          | undefined;
+        if (!customer) throw new Error('Selected customer not found.');
+
+        let subtotalPaisas = 0;
+        let totalTaxPaisas = 0;
+        let totalCogsPaisas = 0;
+
+        const preparedItems: Array<{
+          medicineId: number;
+          name: string;
+          unit: SellingUnit;
+          qty: number;
+          qtyBase: number;
+          unitPricePaisas: number;
+          lineDiscountPaisas: number;
+          lineTotalPaisas: number;
+          cogsPaisas: number;
+          allocations: Array<{ batchId: number; batchNumber: string; qtyBase: number; costPerBaseX100: number }>;
+        }> = [];
+
+        for (const item of body.items) {
+          if (!item.qty || item.qty <= 0) throw new Error('Item quantity must be greater than zero.');
+          const med = tx.prepare('SELECT * FROM medicines WHERE id = ?').get(item.medicineId) as
+            | {
+                id: number;
+                name: string;
+                tablet_price_paisas: number;
+                strip_price_paisas: number;
+                box_price_paisas: number;
+                box_to_strip: number;
+                strip_to_tablet: number;
+                tax_percent: number;
+                status: string;
+              }
+            | undefined;
+          if (!med || med.status !== 'ACTIVE') throw new Error(`Medicine #${item.medicineId} is unavailable.`);
+
+          const factor = getUnitFactor(item.unit, med.box_to_strip, med.strip_to_tablet);
+          const qtyBaseNeeded = Math.round(item.qty * factor);
+          const unitPricePaisas =
+            item.unit === 'BOX' ? med.box_price_paisas : item.unit === 'STRIP' ? med.strip_price_paisas : med.tablet_price_paisas;
+
+          const rawLineTotal = Math.round(item.qty * unitPricePaisas);
+          const lineDiscountPaisas = Math.max(0, Math.min(rawLineTotal, Math.round(item.lineDiscountPaisas || 0)));
+          const lineTotalPaisas = rawLineTotal - lineDiscountPaisas;
+          const lineTaxPaisas = Math.round((lineTotalPaisas * med.tax_percent) / 100);
+
+          subtotalPaisas += lineTotalPaisas;
+          totalTaxPaisas += lineTaxPaisas;
+
+          // FEFO Batch Allocation
+          const batchQuery = settings.allowExpiredSaleOverride
+            ? `SELECT id, batch_number, qty_base, cost_per_base_x100, expiry_date FROM medicine_batches
+               WHERE medicine_id = ? AND status IN ('ACTIVE', 'EXPIRED') AND qty_base > 0 ORDER BY expiry_date ASC, id ASC`
+            : `SELECT id, batch_number, qty_base, cost_per_base_x100, expiry_date FROM medicine_batches
+               WHERE medicine_id = ? AND status = 'ACTIVE' AND expiry_date >= ? AND qty_base > 0 ORDER BY expiry_date ASC, id ASC`;
+
+          const batches = (settings.allowExpiredSaleOverride
+            ? tx.prepare(batchQuery).all(med.id)
+            : tx.prepare(batchQuery).all(med.id, todayStr)) as Array<{
+            id: number;
+            batch_number: string;
+            qty_base: number;
+            cost_per_base_x100: number;
+            expiry_date: string;
+          }>;
+
+          let remainingToAllocate = qtyBaseNeeded;
+          const allocations: Array<{ batchId: number; batchNumber: string; qtyBase: number; costPerBaseX100: number }> = [];
+          let itemCogsPaisas = 0;
+
+          for (const b of batches) {
+            if (remainingToAllocate <= 0) break;
+            const take = Math.min(b.qty_base, remainingToAllocate);
+            allocations.push({
+              batchId: b.id,
+              batchNumber: b.batch_number,
+              qtyBase: take,
+              costPerBaseX100: b.cost_per_base_x100,
+            });
+            itemCogsPaisas += Math.round((take * b.cost_per_base_x100) / 100);
+            remainingToAllocate -= take;
+          }
+
+          if (remainingToAllocate > 0) {
+            if (!settings.allowNegativeStock) {
+              const available = qtyBaseNeeded - remainingToAllocate;
+              throw new Error(`Insufficient unexpired stock for ${med.name}. Requested: ${qtyBaseNeeded} tabs, Available: ${available} tabs.`);
+            }
+            const fallbackBatch = tx
+              .prepare('SELECT id, batch_number, cost_per_base_x100 FROM medicine_batches WHERE medicine_id = ? ORDER BY id DESC LIMIT 1')
+              .get(med.id) as { id: number; batch_number: string; cost_per_base_x100: number } | undefined;
+            if (!fallbackBatch) throw new Error(`No batch exists for ${med.name} to record negative stock.`);
+            allocations.push({
+              batchId: fallbackBatch.id,
+              batchNumber: fallbackBatch.batch_number,
+              qtyBase: remainingToAllocate,
+              costPerBaseX100: fallbackBatch.cost_per_base_x100,
+            });
+            itemCogsPaisas += Math.round((remainingToAllocate * fallbackBatch.cost_per_base_x100) / 100);
+          }
+
+          totalCogsPaisas += itemCogsPaisas;
+          preparedItems.push({
+            medicineId: med.id,
+            name: med.name,
+            unit: item.unit,
+            qty: item.qty,
+            qtyBase: qtyBaseNeeded,
+            unitPricePaisas,
+            lineDiscountPaisas,
+            lineTotalPaisas,
+            cogsPaisas: itemCogsPaisas,
+            allocations,
+          });
+        }
+
+        const invoiceDiscountPaisas = Math.round((subtotalPaisas * discountPercent) / 100);
+        const grandTotalPaisas = Math.max(0, subtotalPaisas - invoiceDiscountPaisas + totalTaxPaisas);
+
+        if (settings.profitProtectionEnabled && grandTotalPaisas < totalCogsPaisas && !body.allowProfitOverride) {
+          throw new Error(
+            `Profit Protection triggered: Net bill (Rs. ${(grandTotalPaisas / 100).toFixed(2)}) is below cost of goods (Rs. ${(totalCogsPaisas / 100).toFixed(2)}).`
+          );
+        }
+
+        const paidInputPaisas = Math.max(0, Math.round(body.paidPaisas || 0));
+        const appliedPaidPaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.min(grandTotalPaisas, paidInputPaisas);
+        const changePaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.max(0, paidInputPaisas - grandTotalPaisas);
+        const creditPaisas = Math.max(0, grandTotalPaisas - appliedPaidPaisas);
+
+        if (creditPaisas > 0) {
+          if (customer.is_walk_in === 1) {
+            throw new Error('Credit or partial unpaid sales cannot be assigned to Walk-in Customer. Please select a named customer.');
+          }
+          if (customer.credit_limit_paisas > 0) {
+            const curRow = tx
+              .prepare(
+                `SELECT COALESCE(SUM(debit_paisas - credit_paisas), 0) as delta
+                 FROM customer_transactions WHERE customer_id = ? AND tx_type != 'OPENING'`
+              )
+              .get(customer.id) as { delta: number };
+            const projectedBalance = customer.opening_balance_paisas + curRow.delta + creditPaisas;
+            if (projectedBalance > customer.credit_limit_paisas) {
+              throw new Error(
+                `Credit limit exceeded for ${customer.name}. Limit: Rs. ${(customer.credit_limit_paisas / 100).toFixed(2)}, Projected balance: Rs. ${(projectedBalance / 100).toFixed(2)}.`
+              );
+            }
+          }
+        }
+
+        const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM sales').get() as { m: number }).m || 0) + 1;
+        const invoiceNo = `INV-${todayStr.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
+        const status = creditPaisas === 0 ? 'PAID' : appliedPaidPaisas > 0 ? 'PARTIAL' : 'CREDIT';
+
+        const saleRes = tx
+          .prepare(
+            `INSERT INTO sales (
+              invoice_no, customer_id, sale_date, subtotal_paisas, discount_percent, discount_paisas,
+              tax_paisas, grand_total_paisas, paid_paisas, change_paisas, credit_paisas, payment_method,
+              payment_split_json, total_cogs_paisas, status, notes, user_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            invoiceNo,
+            customer.id,
+            todayStr,
+            subtotalPaisas,
+            discountPercent,
+            invoiceDiscountPaisas,
+            totalTaxPaisas,
+            grandTotalPaisas,
+            appliedPaidPaisas,
+            changePaisas,
+            creditPaisas,
+            body.paymentMethod,
+            body.paymentSplit ? JSON.stringify(body.paymentSplit) : null,
+            totalCogsPaisas,
+            status,
+            body.notes || '',
+            req.user!.id,
+            nowIso
+          );
+        const saleId = Number(saleRes.lastInsertRowid);
+
+        for (const pi of preparedItems) {
+          const siRes = tx
+            .prepare(
+              `INSERT INTO sale_items (
+                sale_id, medicine_id, unit, qty, qty_base, unit_price_paisas,
+                line_discount_paisas, line_total_paisas, cogs_paisas, returned_qty_base
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+            )
+            .run(saleId, pi.medicineId, pi.unit, pi.qty, pi.qtyBase, pi.unitPricePaisas, pi.lineDiscountPaisas, pi.lineTotalPaisas, pi.cogsPaisas);
+          const saleItemId = Number(siRes.lastInsertRowid);
+
+          for (const alloc of pi.allocations) {
+            tx.prepare(
+              `INSERT INTO sale_item_allocations (sale_item_id, batch_id, qty_base, cost_per_base_x100, returned_qty_base)
+               VALUES (?, ?, ?, ?, 0)`
+            ).run(saleItemId, alloc.batchId, alloc.qtyBase, alloc.costPerBaseX100);
+
+            tx.prepare('UPDATE medicine_batches SET qty_base = qty_base - ? WHERE id = ?').run(alloc.qtyBase, alloc.batchId);
+            const medBalance = (
+              tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(pi.medicineId) as { t: number }
+            ).t;
+
+            tx.prepare(
+              `INSERT INTO stock_movements (
+                medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base,
+                reference_type, reference_id, notes, user_id, created_at
+              ) VALUES (?, ?, 'SALE', ?, ?, 'SALE', ?, ?, ?, ?)`
+            ).run(pi.medicineId, alloc.batchId, -alloc.qtyBase, medBalance, invoiceNo, `Sold ${pi.qty} ${pi.unit} (${alloc.batchNumber})`, req.user!.id, nowIso);
+          }
+        }
+
+        // Record payments & cashbook
+        if (appliedPaidPaisas > 0) {
+          if (body.paymentMethod === 'SPLIT' && body.paymentSplit) {
+            const parts: Array<{ method: string; amt: number }> = [
+              { method: 'CASH', amt: Math.round(body.paymentSplit.cashPaisas || 0) },
+              { method: 'CARD', amt: Math.round(body.paymentSplit.cardPaisas || 0) },
+              { method: 'BANK', amt: Math.round(body.paymentSplit.bankPaisas || 0) },
+            ].filter((p) => p.amt > 0);
+            let remainingToCap = appliedPaidPaisas;
+            for (let idx = 0; idx < parts.length; idx++) {
+              const partAmt = Math.min(remainingToCap, parts[idx].amt);
+              if (partAmt <= 0) continue;
+              remainingToCap -= partAmt;
+              tx.prepare(
+                `INSERT INTO sale_payments (payment_ref, sale_id, customer_id, amount_paisas, payment_method, notes, user_id, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+              ).run(`PAY-${invoiceNo}-${idx + 1}`, saleId, customer.id, partAmt, parts[idx].method, `Split payment on ${invoiceNo}`, req.user!.id, nowIso);
+              tx.prepare(
+                `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+                 VALUES (?, ?, 'SALE', 'IN', ?, ?, 'SALE', ?, ?, ?, ?)`
+              ).run(`CB-${invoiceNo}-${idx + 1}`, todayStr, partAmt, parts[idx].method, invoiceNo, `POS Sale ${invoiceNo} (${parts[idx].method})`, req.user!.id, nowIso);
+            }
+          } else {
+            tx.prepare(
+              `INSERT INTO sale_payments (payment_ref, sale_id, customer_id, amount_paisas, payment_method, notes, user_id, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(`PAY-${invoiceNo}`, saleId, customer.id, appliedPaidPaisas, body.paymentMethod, `POS payment for ${invoiceNo}`, req.user!.id, nowIso);
+
+            tx.prepare(
+              `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+               VALUES (?, ?, 'SALE', 'IN', ?, ?, 'SALE', ?, ?, ?, ?)`
+            ).run(`CB-${invoiceNo}`, todayStr, appliedPaidPaisas, body.paymentMethod, invoiceNo, `POS Sale ${invoiceNo}`, req.user!.id, nowIso);
+          }
+        }
+
+        if (creditPaisas > 0) {
+          tx.prepare(
+            `INSERT INTO customer_transactions (tx_ref, customer_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+             VALUES (?, ?, 'SALE_CREDIT', ?, 0, 'SALE', ?, ?, ?, ?)`
+          ).run(`CT-${invoiceNo}`, customer.id, creditPaisas, invoiceNo, `Credit receivable on ${invoiceNo}`, req.user!.id, nowIso);
+        }
+
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'COMPLETE_SALE', 'sale', invoiceNo, `Grand Total Rs. ${(grandTotalPaisas / 100).toFixed(2)}`);
+
+        return { id: saleId, invoiceNo };
+      });
+
+      // Auto-backup policy after completed sale
+      if (settings.autoBackupAfterSale) {
+        try {
+          createDatabaseBackup('AUTO_SALE', req.user!.username, settings.backupDirectory);
+        } catch {
+          // Do not fail sale response if backup directory on external drive is unmounted
+        }
+      }
+
+      const fullSale = fetchSaleWithItems(createdSale.id);
+      res.status(201).json(fullSale);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- SALES HISTORY & DETAILS ---
+  router.get('/sales', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const q = String(req.query.q || '').trim();
+    let where = '1=1';
+    const params: string[] = [];
+    if (q) {
+      where = '(lower(s.invoice_no) LIKE lower(?) OR lower(c.name) LIKE lower(?))';
+      params.push(`%${q}%`, `%${q}%`);
+    }
+    const rows = db
+      .prepare(
+        `SELECT s.*, c.name as customer_name, c.phone as customer_phone, u.full_name as cashier_name
+         FROM sales s
+         JOIN customers c ON s.customer_id = c.id
+         JOIN users u ON s.user_id = u.id
+         WHERE ${where}
+         ORDER BY s.id DESC LIMIT 200`
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+
+    res.json(rows.map(mapSaleRow));
+  });
+
+  router.get('/sales/:id', (req: AuthedRequest, res: Response) => {
+    const sale = fetchSaleWithItems(Number(req.params.id));
+    if (!sale) {
+      res.status(404).json({ error: 'Invoice not found.' });
+      return;
+    }
+    res.json(sale);
+  });
+
+  // --- SALES RETURNS ---
+  router.get('/sales-returns', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT sr.*, s.invoice_no, c.name as customer_name, u.full_name as created_by
+         FROM sales_returns sr
+         JOIN sales s ON sr.sale_id = s.id
+         JOIN customers c ON sr.customer_id = c.id
+         JOIN users u ON sr.user_id = u.id
+         ORDER BY sr.id DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        returnNo: String(r.return_no),
+        saleId: Number(r.sale_id),
+        invoiceNo: String(r.invoice_no),
+        customerId: Number(r.customer_id),
+        customerName: String(r.customer_name),
+        returnDate: String(r.return_date),
+        totalPaisas: Number(r.total_paisas),
+        refundPaidPaisas: Number(r.refund_paid_paisas),
+        paymentMethod: String(r.payment_method),
+        reason: String(r.reason),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/sales/:id/return', requirePerm('returns'), (req: AuthedRequest, res: Response) => {
+    const saleId = Number(req.params.id);
+    const { items, reason, paymentMethod } = req.body as {
+      items?: Array<{ saleItemId: number; returnQtyBase: number }>;
+      reason?: string;
+      paymentMethod?: 'CASH' | 'BANK' | 'CUSTOMER_CREDIT';
+    };
+    if (!Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ error: 'Select at least one item quantity to return.' });
+      return;
+    }
+
+    try {
+      const returnNo = runInTransaction((tx) => {
+        const sale = tx.prepare('SELECT * FROM sales WHERE id = ?').get(saleId) as
+          | { id: number; invoice_no: string; customer_id: number; grand_total_paisas: number; discount_percent: number; paid_paisas: number; credit_paisas: number }
+          | undefined;
+        if (!sale) throw new Error('Original sale invoice not found.');
+
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const nowIso = new Date().toISOString();
+        const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM sales_returns').get() as { m: number }).m || 0) + 1;
+        const retNo = `SRET-${todayStr.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
+
+        let totalReturnValuePaisas = 0;
+        const retItemsToInsert: Array<{
+          saleItemId: number;
+          medicineId: number;
+          batchId: number | null;
+          unit: string;
+          qty: number;
+          qtyBase: number;
+          unitPricePaisas: number;
+          lineTotalPaisas: number;
+          cogsReversedPaisas: number;
+        }> = [];
+
+        for (const reqItem of items) {
+          const qtyToReturn = Math.round(reqItem.returnQtyBase);
+          if (qtyToReturn <= 0) continue;
+
+          const si = tx
+            .prepare(
+              `SELECT si.*, m.box_to_strip, m.strip_to_tablet, m.name as med_name
+               FROM sale_items si JOIN medicines m ON si.medicine_id = m.id
+               WHERE si.id = ? AND si.sale_id = ?`
+            )
+            .get(reqItem.saleItemId, saleId) as
+            | {
+                id: number;
+                medicine_id: number;
+                med_name: string;
+                unit: SellingUnit;
+                qty: number;
+                qty_base: number;
+                unit_price_paisas: number;
+                line_total_paisas: number;
+                returned_qty_base: number;
+                box_to_strip: number;
+                strip_to_tablet: number;
+              }
+            | undefined;
+          if (!si) throw new Error(`Sale item #${reqItem.saleItemId} not found.`);
+
+          const returnable = si.qty_base - si.returned_qty_base;
+          if (qtyToReturn > returnable) {
+            throw new Error(`Cannot return ${qtyToReturn} base units for ${si.med_name}; only ${returnable} remain returnable.`);
+          }
+
+          // Proportional net value after invoice discount
+          const effectiveLineTotal = Math.round((si.line_total_paisas * (100 - sale.discount_percent)) / 100);
+          const returnLinePaisas = Math.round((effectiveLineTotal * qtyToReturn) / si.qty_base);
+          totalReturnValuePaisas += returnLinePaisas;
+
+          // Restore exact batches in reverse allocation order
+          const allocations = tx
+            .prepare('SELECT * FROM sale_item_allocations WHERE sale_item_id = ? ORDER BY id DESC')
+            .all(si.id) as Array<{ id: number; batch_id: number; qty_base: number; cost_per_base_x100: number; returned_qty_base: number }>;
+
+          let remToRestore = qtyToReturn;
+          let reversedCogs = 0;
+          let primaryBatchId: number | null = null;
+
+          for (const alloc of allocations) {
+            if (remToRestore <= 0) break;
+            const availFromAlloc = alloc.qty_base - alloc.returned_qty_base;
+            if (availFromAlloc <= 0) continue;
+            const restore = Math.min(availFromAlloc, remToRestore);
+            if (!primaryBatchId) primaryBatchId = alloc.batch_id;
+
+            tx.prepare('UPDATE sale_item_allocations SET returned_qty_base = returned_qty_base + ? WHERE id = ?').run(restore, alloc.id);
+            tx.prepare('UPDATE medicine_batches SET qty_base = qty_base + ? WHERE id = ?').run(restore, alloc.batch_id);
+            const medBalance = (
+              tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(si.medicine_id) as { t: number }
+            ).t;
+
+            tx.prepare(
+              `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
+               VALUES (?, ?, 'SALE_RETURN', ?, ?, 'SALE_RETURN', ?, ?, ?, ?)`
+            ).run(si.medicine_id, alloc.batch_id, restore, medBalance, retNo, `Return from ${sale.invoice_no}: ${reason || ''}`, req.user!.id, nowIso);
+
+            reversedCogs += Math.round((restore * alloc.cost_per_base_x100) / 100);
+            remToRestore -= restore;
+          }
+
+          tx.prepare('UPDATE sale_items SET returned_qty_base = returned_qty_base + ? WHERE id = ?').run(qtyToReturn, si.id);
+          retItemsToInsert.push({
+            saleItemId: si.id,
+            medicineId: si.medicine_id,
+            batchId: primaryBatchId,
+            unit: 'TABLET',
+            qty: qtyToReturn,
+            qtyBase: qtyToReturn,
+            unitPricePaisas: Math.round(returnLinePaisas / qtyToReturn),
+            lineTotalPaisas: returnLinePaisas,
+            cogsReversedPaisas: reversedCogs,
+          });
+        }
+
+        if (retItemsToInsert.length === 0) throw new Error('No valid return items provided.');
+
+        const refundMode = paymentMethod || 'CASH';
+        const refundCashPaisas = refundMode === 'CUSTOMER_CREDIT' ? 0 : totalReturnValuePaisas;
+
+        const srRes = tx
+          .prepare(
+            `INSERT INTO sales_returns (return_no, sale_id, customer_id, return_date, total_paisas, refund_paid_paisas, payment_method, reason, user_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(retNo, saleId, sale.customer_id, todayStr, totalReturnValuePaisas, refundCashPaisas, refundMode, reason || 'Customer return', req.user!.id, nowIso);
+        const srId = Number(srRes.lastInsertRowid);
+
+        for (const ri of retItemsToInsert) {
+          tx.prepare(
+            `INSERT INTO sales_return_items (sales_return_id, sale_item_id, medicine_id, batch_id, unit, qty, qty_base, unit_price_paisas, line_total_paisas, cogs_reversed_paisas)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(srId, ri.saleItemId, ri.medicineId, ri.batchId, ri.unit, ri.qty, ri.qtyBase, ri.unitPricePaisas, ri.lineTotalPaisas, ri.cogsReversedPaisas);
+        }
+
+        // Update sale status without deleting original sale
+        const itemTotals = tx
+          .prepare('SELECT COALESCE(SUM(qty_base), 0) as sold, COALESCE(SUM(returned_qty_base), 0) as ret FROM sale_items WHERE sale_id = ?')
+          .get(saleId) as { sold: number; ret: number };
+        const newStatus = itemTotals.ret >= itemTotals.sold ? 'RETURNED' : 'PARTIAL_RETURN';
+        tx.prepare('UPDATE sales SET status = ? WHERE id = ?').run(newStatus, saleId);
+
+        if (refundMode === 'CUSTOMER_CREDIT') {
+          tx.prepare(
+            `INSERT INTO customer_transactions (tx_ref, customer_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+             VALUES (?, ?, 'RETURN_CREDIT', 0, ?, 'SALE_RETURN', ?, ?, ?, ?)`
+          ).run(`CT-${retNo}`, sale.customer_id, totalReturnValuePaisas, retNo, `Credit note for ${sale.invoice_no}`, req.user!.id, nowIso);
+        } else {
+          tx.prepare(
+            `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+             VALUES (?, ?, 'SALE_REFUND', 'OUT', ?, ?, 'SALE_RETURN', ?, ?, ?, ?)`
+          ).run(`CB-${retNo}`, todayStr, totalReturnValuePaisas, refundMode, retNo, `Refund for ${sale.invoice_no} (${retNo})`, req.user!.id, nowIso);
+        }
+
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'SALE_RETURN', 'sales_return', retNo, `Returned Rs. ${(totalReturnValuePaisas / 100).toFixed(2)} on ${sale.invoice_no}`);
+        return retNo;
+      });
+      res.status(201).json({ returnNo });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- PURCHASES & PURCHASE RETURNS ---
+  router.get('/purchases', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT p.*, s.name as supplier_name, u.full_name as created_by
+         FROM purchases p
+         JOIN suppliers s ON p.supplier_id = s.id
+         JOIN users u ON p.user_id = u.id
+         ORDER BY p.id DESC LIMIT 200`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const itemStmt = db.prepare(
+      `SELECT pi.*, m.name as medicine_name FROM purchase_items pi JOIN medicines m ON pi.medicine_id = m.id WHERE pi.purchase_id = ?`
+    );
+
+    res.json(
+      rows.map((r) => {
+        const items = itemStmt.all(Number(r.id)) as Array<Record<string, unknown>>;
+        return {
+          id: Number(r.id),
+          purchaseNo: String(r.purchase_no),
+          supplierId: Number(r.supplier_id),
+          supplierName: String(r.supplier_name),
+          supplierInvoiceNo: String(r.supplier_invoice_no),
+          purchaseDate: String(r.purchase_date),
+          subtotalPaisas: Number(r.subtotal_paisas),
+          discountPaisas: Number(r.discount_paisas),
+          taxPaisas: Number(r.tax_paisas),
+          totalPaisas: Number(r.total_paisas),
+          paidPaisas: Number(r.paid_paisas),
+          outstandingPaisas: Math.max(0, Number(r.total_paisas) - Number(r.paid_paisas)),
+          paymentMethod: String(r.payment_method),
+          notes: String(r.notes),
+          userId: Number(r.user_id),
+          createdBy: String(r.created_by),
+          createdAt: String(r.created_at),
+          items: items.map((i) => ({
+            id: Number(i.id),
+            purchaseId: Number(i.purchase_id),
+            medicineId: Number(i.medicine_id),
+            medicineName: String(i.medicine_name),
+            batchId: i.batch_id ? Number(i.batch_id) : null,
+            batchNumber: String(i.batch_number),
+            mfgDate: String(i.mfg_date),
+            expiryDate: String(i.expiry_date),
+            unit: String(i.unit),
+            qty: Number(i.qty),
+            qtyBase: Number(i.qty_base),
+            unitCostPaisas: Number(i.unit_cost_paisas),
+            discountPaisas: Number(i.discount_paisas),
+            taxPaisas: Number(i.tax_paisas),
+            lineTotalPaisas: Number(i.line_total_paisas),
+          })),
+        };
+      })
+    );
+  });
+
+  router.post('/purchases', requirePerm('purchases'), (req: AuthedRequest, res: Response) => {
+    const body = req.body as {
+      supplierId: number;
+      supplierInvoiceNo?: string;
+      purchaseDate?: string;
+      discountPaisas?: number;
+      taxPaisas?: number;
+      paidPaisas?: number;
+      paymentMethod?: 'CASH' | 'BANK' | 'CREDIT';
+      notes?: string;
+      items: Array<{
+        medicineId: number;
+        batchNumber: string;
+        mfgDate?: string;
+        expiryDate: string;
+        unit: SellingUnit;
+        qty: number;
+        unitCostPaisas: number;
+        discountPaisas?: number;
+        taxPaisas?: number;
+      }>;
+    };
+
+    if (!body.supplierId || !Array.isArray(body.items) || body.items.length === 0) {
+      res.status(400).json({ error: 'Supplier and at least one medicine batch item are required.' });
+      return;
+    }
+
+    try {
+      const purchaseNo = runInTransaction((tx) => {
+        const purchaseDate = body.purchaseDate || new Date().toISOString().slice(0, 10);
+        const nowIso = new Date().toISOString();
+        const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM purchases').get() as { m: number }).m || 0) + 1;
+        const pNo = `PUR-${purchaseDate.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
+
+        let subtotalPaisas = 0;
+        for (const it of body.items) {
+          if (!it.batchNumber?.trim() || !it.expiryDate || it.qty <= 0) {
+            throw new Error('Every purchase item requires a batch number, expiry date, and positive quantity.');
+          }
+          subtotalPaisas += Math.round(it.qty * it.unitCostPaisas) - Math.round(it.discountPaisas || 0) + Math.round(it.taxPaisas || 0);
+        }
+
+        const headerDiscount = Math.max(0, Math.round(body.discountPaisas || 0));
+        const headerTax = Math.max(0, Math.round(body.taxPaisas || 0));
+        const totalPaisas = Math.max(0, subtotalPaisas - headerDiscount + headerTax);
+        const payMethod = body.paymentMethod || 'CASH';
+        const paidPaisas = payMethod === 'CREDIT' ? 0 : Math.min(totalPaisas, Math.max(0, Math.round(body.paidPaisas || 0)));
+
+        const pRes = tx
+          .prepare(
+            `INSERT INTO purchases (
+              purchase_no, supplier_id, supplier_invoice_no, purchase_date, subtotal_paisas,
+              discount_paisas, tax_paisas, total_paisas, paid_paisas, payment_method, notes, user_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            pNo,
+            body.supplierId,
+            body.supplierInvoiceNo || '',
+            purchaseDate,
+            subtotalPaisas,
+            headerDiscount,
+            headerTax,
+            totalPaisas,
+            paidPaisas,
+            payMethod,
+            body.notes || '',
+            req.user!.id,
+            nowIso
+          );
+        const purchaseId = Number(pRes.lastInsertRowid);
+
+        for (const it of body.items) {
+          const med = tx.prepare('SELECT box_to_strip, strip_to_tablet FROM medicines WHERE id = ?').get(it.medicineId) as
+            | { box_to_strip: number; strip_to_tablet: number }
+            | undefined;
+          if (!med) throw new Error(`Medicine #${it.medicineId} not found.`);
+
+          const factor = getUnitFactor(it.unit, med.box_to_strip, med.strip_to_tablet);
+          const qtyBase = Math.round(it.qty * factor);
+          const lineNetCost = Math.round(it.qty * it.unitCostPaisas) - Math.round(it.discountPaisas || 0) + Math.round(it.taxPaisas || 0);
+          const costPerBaseX100 = Math.round((lineNetCost * 100) / qtyBase);
+
+          // Create or add to batch (never overwrite historical unrelated batches)
+          const existingBatch = tx
+            .prepare('SELECT id, qty_base FROM medicine_batches WHERE medicine_id = ? AND batch_number = ?')
+            .get(it.medicineId, it.batchNumber.trim()) as { id: number; qty_base: number } | undefined;
+
+          let batchId: number;
+          if (existingBatch) {
+            batchId = existingBatch.id;
+            tx.prepare(
+              `UPDATE medicine_batches SET qty_base = qty_base + ?, initial_qty_base = initial_qty_base + ?,
+               expiry_date = ?, purchase_cost_paisas = ?, cost_per_base_x100 = ?, status = 'ACTIVE' WHERE id = ?`
+            ).run(qtyBase, qtyBase, it.expiryDate, Math.round(it.unitCostPaisas), costPerBaseX100, batchId);
+          } else {
+            const bRes = tx
+              .prepare(
+                `INSERT INTO medicine_batches (
+                  medicine_id, batch_number, mfg_date, expiry_date, purchase_cost_paisas,
+                  cost_per_base_x100, initial_qty_base, qty_base, supplier_id, purchase_id, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`
+              )
+              .run(
+                it.medicineId,
+                it.batchNumber.trim(),
+                it.mfgDate || '',
+                it.expiryDate,
+                Math.round(it.unitCostPaisas),
+                costPerBaseX100,
+                qtyBase,
+                qtyBase,
+                body.supplierId,
+                purchaseId,
+                nowIso
+              );
+            batchId = Number(bRes.lastInsertRowid);
+          }
+
+          tx.prepare(
+            `INSERT INTO purchase_items (
+              purchase_id, medicine_id, batch_id, batch_number, mfg_date, expiry_date,
+              unit, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, line_total_paisas
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            purchaseId,
+            it.medicineId,
+            batchId,
+            it.batchNumber.trim(),
+            it.mfgDate || '',
+            it.expiryDate,
+            it.unit,
+            it.qty,
+            qtyBase,
+            Math.round(it.unitCostPaisas),
+            Math.round(it.discountPaisas || 0),
+            Math.round(it.taxPaisas || 0),
+            lineNetCost
+          );
+
+          const medBalance = (
+            tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(it.medicineId) as { t: number }
+          ).t;
+
+          tx.prepare(
+            `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
+             VALUES (?, ?, 'PURCHASE', ?, ?, 'PURCHASE', ?, ?, ?, ?)`
+          ).run(it.medicineId, batchId, qtyBase, medBalance, pNo, `Purchased ${it.qty} ${it.unit} (${it.batchNumber})`, req.user!.id, nowIso);
+        }
+
+        // Supplier ledger credit (payable accrued)
+        tx.prepare(
+          `INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+           VALUES (?, ?, 'PURCHASE_CREDIT', 0, ?, 'PURCHASE', ?, ?, ?, ?)`
+        ).run(`SUP-PUR-${pNo}`, body.supplierId, totalPaisas, pNo, `Purchase ${pNo}`, req.user!.id, nowIso);
+
+        if (paidPaisas > 0) {
+          tx.prepare(
+            `INSERT INTO purchase_payments (payment_ref, purchase_id, supplier_id, amount_paisas, payment_method, notes, user_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(`PPAY-${pNo}`, purchaseId, body.supplierId, paidPaisas, payMethod, `Initial payment for ${pNo}`, req.user!.id, nowIso);
+
+          tx.prepare(
+            `INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+             VALUES (?, ?, 'PAYMENT', ?, 0, 'PURCHASE', ?, ?, ?, ?)`
+          ).run(`SUP-PAY-${pNo}`, body.supplierId, paidPaisas, pNo, `Paid on ${pNo}`, req.user!.id, nowIso);
+
+          tx.prepare(
+            `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+             VALUES (?, ?, 'PURCHASE', 'OUT', ?, ?, 'PURCHASE', ?, ?, ?, ?)`
+          ).run(`CB-${pNo}`, purchaseDate, paidPaisas, payMethod, pNo, `Supplier purchase ${pNo}`, req.user!.id, nowIso);
+        }
+
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'CREATE_PURCHASE', 'purchase', pNo, `Total Rs. ${(totalPaisas / 100).toFixed(2)}, Paid Rs. ${(paidPaisas / 100).toFixed(2)}`);
+        return pNo;
+      });
+      res.status(201).json({ purchaseNo });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/purchase-returns', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT pr.*, COALESCE(p.purchase_no, '-') as purchase_no, s.name as supplier_name, u.full_name as created_by
+         FROM purchase_returns pr
+         LEFT JOIN purchases p ON pr.purchase_id = p.id
+         JOIN suppliers s ON pr.supplier_id = s.id
+         JOIN users u ON pr.user_id = u.id
+         ORDER BY pr.id DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        returnNo: String(r.return_no),
+        purchaseId: r.purchase_id ? Number(r.purchase_id) : null,
+        purchaseNo: String(r.purchase_no),
+        supplierId: Number(r.supplier_id),
+        supplierName: String(r.supplier_name),
+        returnDate: String(r.return_date),
+        totalPaisas: Number(r.total_paisas),
+        refundReceivedPaisas: Number(r.refund_received_paisas),
+        reason: String(r.reason),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/purchase-returns', requirePerm('returns'), (req: AuthedRequest, res: Response) => {
+    const { supplierId, batchId, unit, qty, refundReceivedPaisas, reason } = req.body as {
+      supplierId?: number;
+      batchId?: number;
+      unit?: SellingUnit;
+      qty?: number;
+      refundReceivedPaisas?: number;
+      reason?: string;
+    };
+    if (!supplierId || !batchId || !unit || !qty || qty <= 0) {
+      res.status(400).json({ error: 'Supplier, batch, unit, and positive return quantity are required.' });
+      return;
+    }
+
+    try {
+      const returnNo = runInTransaction((tx) => {
+        const batch = tx
+          .prepare(
+            `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.name as med_name
+             FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
+          )
+          .get(batchId) as
+          | {
+              id: number;
+              medicine_id: number;
+              batch_number: string;
+              qty_base: number;
+              cost_per_base_x100: number;
+              purchase_id: number | null;
+              box_to_strip: number;
+              strip_to_tablet: number;
+              med_name: string;
+            }
+          | undefined;
+        if (!batch) throw new Error('Batch not found.');
+
+        const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
+        const qtyBase = Math.round(qty * factor);
+        if (qtyBase > batch.qty_base) {
+          throw new Error(`Cannot return ${qtyBase} base units; batch ${batch.batch_number} only has ${batch.qty_base}.`);
+        }
+
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const nowIso = new Date().toISOString();
+        const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM purchase_returns').get() as { m: number }).m || 0) + 1;
+        const rNo = `PRET-${todayStr.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
+
+        const totalPaisas = Math.round((qtyBase * batch.cost_per_base_x100) / 100);
+        const cashRefund = Math.min(totalPaisas, Math.max(0, Math.round(refundReceivedPaisas || 0)));
+
+        const prRes = tx
+          .prepare(
+            `INSERT INTO purchase_returns (return_no, purchase_id, supplier_id, return_date, total_paisas, refund_received_paisas, reason, user_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(rNo, batch.purchase_id, supplierId, todayStr, totalPaisas, cashRefund, reason || 'Return to supplier', req.user!.id, nowIso);
+        const prId = Number(prRes.lastInsertRowid);
+
+        tx.prepare(
+          `INSERT INTO purchase_return_items (purchase_return_id, medicine_id, batch_id, unit, qty, qty_base, unit_cost_paisas, line_total_paisas)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(prId, batch.medicine_id, batchId, unit, qty, qtyBase, Math.round(totalPaisas / qty), totalPaisas);
+
+        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base - ? WHERE id = ?').run(qtyBase, batchId);
+        const medBal = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
+
+        tx.prepare(
+          `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
+           VALUES (?, ?, 'PURCHASE_RETURN', ?, ?, 'PURCHASE_RETURN', ?, ?, ?, ?)`
+        ).run(batch.medicine_id, batchId, -qtyBase, medBal, rNo, `Returned ${qty} ${unit} (${batch.batch_number}) to supplier`, req.user!.id, nowIso);
+
+        // Debit supplier payable (reduces what we owe)
+        tx.prepare(
+          `INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+           VALUES (?, ?, 'RETURN_DEBIT', ?, 0, 'PURCHASE_RETURN', ?, ?, ?, ?)`
+        ).run(`SUP-${rNo}`, supplierId, totalPaisas, rNo, `Purchase return ${rNo} (${batch.med_name})`, req.user!.id, nowIso);
+
+        if (cashRefund > 0) {
+          tx.prepare(
+            `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+             VALUES (?, ?, 'PURCHASE_REFUND', 'IN', ?, 'CASH', 'PURCHASE_RETURN', ?, ?, ?, ?)`
+          ).run(`CB-${rNo}`, todayStr, cashRefund, rNo, `Supplier refund for ${rNo}`, req.user!.id, nowIso);
+        }
+
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'PURCHASE_RETURN', 'purchase_return', rNo, `Returned ${batch.med_name} Rs. ${(totalPaisas / 100).toFixed(2)}`);
+        return rNo;
+      });
+      res.status(201).json({ returnNo });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // --- CUSTOMERS, LEDGER & PAYMENTS ---
+  router.get('/customers', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT c.*,
+                COALESCE((SELECT SUM(debit_paisas - credit_paisas) FROM customer_transactions ct WHERE ct.customer_id = c.id AND ct.tx_type != 'OPENING'), 0) as tx_delta,
+                COALESCE((SELECT SUM(grand_total_paisas) FROM sales s WHERE s.customer_id = c.id), 0) as total_purchases,
+                COALESCE((SELECT SUM(credit_paisas) FROM customer_transactions ct WHERE ct.customer_id = c.id AND ct.tx_type = 'PAYMENT'), 0) +
+                COALESCE((SELECT SUM(paid_paisas) FROM sales s WHERE s.customer_id = c.id), 0) as total_payments
+         FROM customers c
+         ORDER BY c.is_walk_in DESC, c.name ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        name: String(r.name),
+        phone: String(r.phone),
+        address: String(r.address),
+        openingBalancePaisas: Number(r.opening_balance_paisas),
+        creditLimitPaisas: Number(r.credit_limit_paisas),
+        notes: String(r.notes),
+        isWalkIn: Number(r.is_walk_in) === 1,
+        currentBalancePaisas: Number(r.opening_balance_paisas) + Number(r.tx_delta),
+        totalPurchasesPaisas: Number(r.total_purchases),
+        totalPaymentsPaisas: Number(r.total_payments),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/customers', requirePerm('customers'), (req: AuthedRequest, res: Response) => {
+    const { name, phone, address, openingBalancePaisas, creditLimitPaisas, notes } = req.body as Record<string, unknown>;
+    if (!String(name || '').trim()) {
+      res.status(400).json({ error: 'Customer name is required.' });
+      return;
+    }
+
+    const id = runInTransaction((tx) => {
+      const nowIso = new Date().toISOString();
+      const opening = Math.max(0, Math.round(Number(openingBalancePaisas || 0)));
+      const r = tx
+        .prepare(
+          `INSERT INTO customers (name, phone, address, opening_balance_paisas, credit_limit_paisas, notes, is_walk_in, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
+        )
+        .run(String(name).trim(), String(phone || '').trim(), String(address || '').trim(), opening, Math.max(0, Math.round(Number(creditLimitPaisas || 0))), String(notes || ''), nowIso);
+      const cid = Number(r.lastInsertRowid);
+      if (opening > 0) {
+        tx.prepare(
+          `INSERT INTO customer_transactions (tx_ref, customer_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+           VALUES (?, ?, 'OPENING', ?, 0, 'OPENING', ?, 'Opening balance', ?, ?)`
+        ).run(`CUST-OPEN-${cid}`, cid, opening, String(cid), req.user!.id, nowIso);
+      }
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'CREATE_CUSTOMER', 'customer', cid, `Added customer ${String(name).trim()}`);
+      return cid;
+    });
+    res.status(201).json({ id });
+  });
+
+  router.put('/customers/:id', requirePerm('customers'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const { name, phone, address, creditLimitPaisas, notes } = req.body as Record<string, unknown>;
+    const db = getDb();
+    db.prepare('UPDATE customers SET name = ?, phone = ?, address = ?, credit_limit_paisas = ?, notes = ? WHERE id = ?').run(
+      String(name || '').trim(),
+      String(phone || '').trim(),
+      String(address || '').trim(),
+      Math.max(0, Math.round(Number(creditLimitPaisas || 0))),
+      String(notes || ''),
+      id
+    );
+    writeAuditLog(db, req.user!.id, req.user!.username, 'UPDATE_CUSTOMER', 'customer', id, `Updated customer ${String(name || '').trim()}`);
+    res.json({ ok: true });
+  });
+
+  router.get('/customers/:id/ledger', (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT ct.*, COALESCE(u.full_name, 'System') as created_by
+         FROM customer_transactions ct
+         LEFT JOIN users u ON ct.user_id = u.id
+         WHERE ct.customer_id = ?
+         ORDER BY ct.id ASC`
+      )
+      .all(id) as Array<Record<string, unknown>>;
+
+    let running = 0;
+    const ledger = rows.map((r) => {
+      const debit = Number(r.debit_paisas);
+      const credit = Number(r.credit_paisas);
+      running += debit - credit;
+      return {
+        id: Number(r.id),
+        txRef: String(r.tx_ref),
+        txType: String(r.tx_type),
+        debitPaisas: debit,
+        creditPaisas: credit,
+        referenceType: String(r.reference_type),
+        referenceId: String(r.reference_id),
+        notes: String(r.notes),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+        runningBalancePaisas: running,
+      };
+    });
+    res.json(ledger);
+  });
+
+  router.post('/customers/:id/payments', requirePerm('customers'), (req: AuthedRequest, res: Response) => {
+    const customerId = Number(req.params.id);
+    const { amountPaisas, paymentMethod, notes } = req.body as {
+      amountPaisas?: number;
+      paymentMethod?: 'CASH' | 'CARD' | 'BANK';
+      notes?: string;
+    };
+    const amt = Math.round(Number(amountPaisas || 0));
+    if (amt <= 0) {
+      res.status(400).json({ error: 'Payment amount must be greater than zero.' });
+      return;
+    }
+
+    const payRef = runInTransaction((tx) => {
+      const cust = tx.prepare('SELECT id, name, is_walk_in FROM customers WHERE id = ?').get(customerId) as
+        | { id: number; name: string; is_walk_in: number }
+        | undefined;
+      if (!cust || cust.is_walk_in === 1) throw new Error('Select a named customer account for payment collection.');
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
+      const ref = genSeqRef('CPAY');
+      const method = paymentMethod || 'CASH';
+
+      tx.prepare(
+        `INSERT INTO sale_payments (payment_ref, sale_id, customer_id, amount_paisas, payment_method, notes, user_id, created_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`
+      ).run(ref, customerId, amt, method, notes || 'Customer account payment', req.user!.id, nowIso);
+
+      tx.prepare(
+        `INSERT INTO customer_transactions (tx_ref, customer_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+         VALUES (?, ?, 'PAYMENT', 0, ?, 'PAYMENT', ?, ?, ?, ?)`
+      ).run(`CT-${ref}`, customerId, amt, ref, notes || `Payment received (${method})`, req.user!.id, nowIso);
+
+      tx.prepare(
+        `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+         VALUES (?, ?, 'CUSTOMER_PAYMENT', 'IN', ?, ?, 'CUSTOMER_PAYMENT', ?, ?, ?, ?)`
+      ).run(`CB-${ref}`, todayStr, amt, method, ref, `Payment from ${cust.name}`, req.user!.id, nowIso);
+
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'CUSTOMER_PAYMENT', 'customer', customerId, `Collected Rs. ${(amt / 100).toFixed(2)} (${ref})`);
+      return ref;
+    });
+
+    res.status(201).json({ paymentRef: payRef });
+  });
+
+  // --- SUPPLIERS, LEDGER & PAYMENTS ---
+  router.get('/suppliers', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT s.*,
+                COALESCE((SELECT SUM(credit_paisas - debit_paisas) FROM supplier_transactions st WHERE st.supplier_id = s.id AND st.tx_type != 'OPENING'), 0) as tx_delta,
+                COALESCE((SELECT SUM(total_paisas) FROM purchases p WHERE p.supplier_id = s.id), 0) as total_purchases,
+                COALESCE((SELECT SUM(debit_paisas) FROM supplier_transactions st WHERE st.supplier_id = s.id AND st.tx_type = 'PAYMENT'), 0) as total_payments
+         FROM suppliers s ORDER BY s.name ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        name: String(r.name),
+        company: String(r.company),
+        contactPerson: String(r.contact_person),
+        phone: String(r.phone),
+        address: String(r.address),
+        openingPayablePaisas: Number(r.opening_payable_paisas),
+        notes: String(r.notes),
+        currentPayablePaisas: Number(r.opening_payable_paisas) + Number(r.tx_delta),
+        totalPurchasesPaisas: Number(r.total_purchases),
+        totalPaymentsPaisas: Number(r.total_payments),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/suppliers', requirePerm('suppliers'), (req: AuthedRequest, res: Response) => {
+    const { name, company, contactPerson, phone, address, openingPayablePaisas, notes } = req.body as Record<string, unknown>;
+    if (!String(name || '').trim()) {
+      res.status(400).json({ error: 'Supplier name is required.' });
+      return;
+    }
+
+    const id = runInTransaction((tx) => {
+      const nowIso = new Date().toISOString();
+      const opening = Math.max(0, Math.round(Number(openingPayablePaisas || 0)));
+      const r = tx
+        .prepare(
+          `INSERT INTO suppliers (name, company, contact_person, phone, address, opening_payable_paisas, notes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          String(name).trim(),
+          String(company || '').trim(),
+          String(contactPerson || '').trim(),
+          String(phone || '').trim(),
+          String(address || '').trim(),
+          opening,
+          String(notes || ''),
+          nowIso
+        );
+      const sid = Number(r.lastInsertRowid);
+      if (opening > 0) {
+        tx.prepare(
+          `INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+           VALUES (?, ?, 'OPENING', 0, ?, 'OPENING', ?, 'Opening payable balance', ?, ?)`
+        ).run(`SUP-OPEN-${sid}`, sid, opening, String(sid), req.user!.id, nowIso);
+      }
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'CREATE_SUPPLIER', 'supplier', sid, `Added supplier ${String(name).trim()}`);
+      return sid;
+    });
+    res.status(201).json({ id });
+  });
+
+  router.put('/suppliers/:id', requirePerm('suppliers'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const { name, company, contactPerson, phone, address, notes } = req.body as Record<string, unknown>;
+    const db = getDb();
+    db.prepare('UPDATE suppliers SET name = ?, company = ?, contact_person = ?, phone = ?, address = ?, notes = ? WHERE id = ?').run(
+      String(name || '').trim(),
+      String(company || '').trim(),
+      String(contactPerson || '').trim(),
+      String(phone || '').trim(),
+      String(address || '').trim(),
+      String(notes || ''),
+      id
+    );
+    writeAuditLog(db, req.user!.id, req.user!.username, 'UPDATE_SUPPLIER', 'supplier', id, `Updated supplier ${String(name || '').trim()}`);
+    res.json({ ok: true });
+  });
+
+  router.get('/suppliers/:id/ledger', (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT st.*, COALESCE(u.full_name, 'System') as created_by
+         FROM supplier_transactions st
+         LEFT JOIN users u ON st.user_id = u.id
+         WHERE st.supplier_id = ?
+         ORDER BY st.id ASC`
+      )
+      .all(id) as Array<Record<string, unknown>>;
+
+    let running = 0;
+    const ledger = rows.map((r) => {
+      const debit = Number(r.debit_paisas);
+      const credit = Number(r.credit_paisas);
+      running += credit - debit; // Payables increase on credit, decrease on debit/payment
+      return {
+        id: Number(r.id),
+        txRef: String(r.tx_ref),
+        txType: String(r.tx_type),
+        debitPaisas: debit,
+        creditPaisas: credit,
+        referenceType: String(r.reference_type),
+        referenceId: String(r.reference_id),
+        notes: String(r.notes),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+        runningBalancePaisas: running,
+      };
+    });
+    res.json(ledger);
+  });
+
+  router.post('/suppliers/:id/payments', requirePerm('suppliers'), (req: AuthedRequest, res: Response) => {
+    const supplierId = Number(req.params.id);
+    const { amountPaisas, paymentMethod, notes } = req.body as {
+      amountPaisas?: number;
+      paymentMethod?: 'CASH' | 'BANK';
+      notes?: string;
+    };
+    const amt = Math.round(Number(amountPaisas || 0));
+    if (amt <= 0) {
+      res.status(400).json({ error: 'Payment amount must be greater than zero.' });
+      return;
+    }
+
+    const payRef = runInTransaction((tx) => {
+      const supp = tx.prepare('SELECT id, name FROM suppliers WHERE id = ?').get(supplierId) as { id: number; name: string } | undefined;
+      if (!supp) throw new Error('Supplier not found.');
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
+      const ref = genSeqRef('SPAY');
+      const method = paymentMethod || 'CASH';
+
+      tx.prepare(
+        `INSERT INTO purchase_payments (payment_ref, purchase_id, supplier_id, amount_paisas, payment_method, notes, user_id, created_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`
+      ).run(ref, supplierId, amt, method, notes || 'Supplier account payment', req.user!.id, nowIso);
+
+      tx.prepare(
+        `INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
+         VALUES (?, ?, 'PAYMENT', ?, 0, 'PAYMENT', ?, ?, ?, ?)`
+      ).run(`ST-${ref}`, supplierId, amt, ref, notes || `Paid supplier (${method})`, req.user!.id, nowIso);
+
+      tx.prepare(
+        `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+         VALUES (?, ?, 'SUPPLIER_PAYMENT', 'OUT', ?, ?, 'SUPPLIER_PAYMENT', ?, ?, ?, ?)`
+      ).run(`CB-${ref}`, todayStr, amt, method, ref, `Payment to ${supp.name}`, req.user!.id, nowIso);
+
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'SUPPLIER_PAYMENT', 'supplier', supplierId, `Paid Rs. ${(amt / 100).toFixed(2)} (${ref})`);
+      return ref;
+    });
+    res.status(201).json({ paymentRef: payRef });
+  });
+
+  // --- EXPENSES & CASHBOOK ---
+  router.get('/expenses', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const from = String(req.query.from || '');
+    const to = String(req.query.to || '');
+    let where = '1=1';
+    const params: string[] = [];
+    if (from && to) {
+      where = 'e.expense_date BETWEEN ? AND ?';
+      params.push(from, to);
+    }
+    const rows = db
+      .prepare(
+        `SELECT e.*, u.full_name as created_by
+         FROM expenses e JOIN users u ON e.user_id = u.id
+         WHERE ${where} ORDER BY e.expense_date DESC, e.id DESC`
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        expenseRef: String(r.expense_ref),
+        category: String(r.category),
+        title: String(r.title),
+        amountPaisas: Number(r.amount_paisas),
+        paymentMethod: String(r.payment_method),
+        expenseDate: String(r.expense_date),
+        notes: String(r.notes),
+        userId: Number(r.user_id),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/expenses', requirePerm('expenses'), (req: AuthedRequest, res: Response) => {
+    const { category, title, amountPaisas, paymentMethod, expenseDate, notes } = req.body as Record<string, unknown>;
+    const amt = Math.round(Number(amountPaisas || 0));
+    if (!String(title || '').trim() || amt <= 0) {
+      res.status(400).json({ error: 'Expense title and positive amount are required.' });
+      return;
+    }
+
+    const expRef = runInTransaction((tx) => {
+      const eDate = String(expenseDate || new Date().toISOString().slice(0, 10));
+      const nowIso = new Date().toISOString();
+      const ref = genSeqRef('EXP');
+      const method = String(paymentMethod || 'CASH');
+      const cat = String(category || 'Miscellaneous');
+
+      tx.prepare(
+        `INSERT INTO expenses (expense_ref, category, title, amount_paisas, payment_method, expense_date, notes, user_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(ref, cat, String(title).trim(), amt, method, eDate, String(notes || ''), req.user!.id, nowIso);
+
+      tx.prepare(
+        `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+         VALUES (?, ?, 'EXPENSE', 'OUT', ?, ?, 'EXPENSE', ?, ?, ?, ?)`
+      ).run(`CB-${ref}`, eDate, amt, method, ref, `${cat}: ${String(title).trim()}`, req.user!.id, nowIso);
+
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'CREATE_EXPENSE', 'expense', ref, `${cat} - Rs. ${(amt / 100).toFixed(2)}`);
+      return ref;
+    });
+    res.status(201).json({ expenseRef: expRef });
+  });
+
+  router.put('/expenses/:id', requirePerm('expenses'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const { category, title, amountPaisas, paymentMethod, expenseDate, notes } = req.body as Record<string, unknown>;
+    const amt = Math.round(Number(amountPaisas || 0));
+    if (!String(title || '').trim() || amt <= 0) {
+      res.status(400).json({ error: 'Expense title and positive amount are required.' });
+      return;
+    }
+
+    runInTransaction((tx) => {
+      const oldExp = tx.prepare('SELECT * FROM expenses WHERE id = ?').get(id) as
+        | { expense_ref: string; amount_paisas: number; title: string }
+        | undefined;
+      if (!oldExp) throw new Error('Expense record not found.');
+
+      const eDate = String(expenseDate || new Date().toISOString().slice(0, 10));
+      const method = String(paymentMethod || 'CASH');
+      const cat = String(category || 'Miscellaneous');
+
+      tx.prepare(
+        'UPDATE expenses SET category = ?, title = ?, amount_paisas = ?, payment_method = ?, expense_date = ?, notes = ? WHERE id = ?'
+      ).run(cat, String(title).trim(), amt, method, eDate, String(notes || ''), id);
+
+      tx.prepare('UPDATE cashbook SET tx_date = ?, amount_paisas = ?, payment_method = ?, description = ? WHERE reference_id = ? AND reference_type = ?').run(
+        eDate,
+        amt,
+        method,
+        `${cat}: ${String(title).trim()}`,
+        oldExp.expense_ref,
+        'EXPENSE'
+      );
+
+      writeAuditLog(
+        tx,
+        req.user!.id,
+        req.user!.username,
+        'EDIT_EXPENSE',
+        'expense',
+        oldExp.expense_ref,
+        `Updated expense from Rs. ${(oldExp.amount_paisas / 100).toFixed(2)} to Rs. ${(amt / 100).toFixed(2)}`
+      );
+    });
+    res.json({ ok: true });
+  });
+
+  router.get('/cashbook', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const method = String(req.query.method || '');
+    const rows = db
+      .prepare(
+        `SELECT cb.*, COALESCE(u.full_name, 'System') as created_by
+         FROM cashbook cb LEFT JOIN users u ON cb.user_id = u.id
+         ${method ? 'WHERE cb.payment_method = ?' : ''}
+         ORDER BY cb.id ASC`
+      )
+      .all(...(method ? [method] : [])) as Array<Record<string, unknown>>;
+
+    let running = 0;
+    const entries = rows.map((r) => {
+      const amt = Number(r.amount_paisas);
+      running += r.direction === 'IN' ? amt : -amt;
+      return {
+        id: Number(r.id),
+        txRef: String(r.tx_ref),
+        txDate: String(r.tx_date),
+        txType: String(r.tx_type),
+        direction: String(r.direction),
+        amountPaisas: amt,
+        paymentMethod: String(r.payment_method),
+        referenceType: String(r.reference_type),
+        referenceId: String(r.reference_id),
+        description: String(r.description),
+        userId: Number(r.user_id),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+        runningBalancePaisas: running,
+      };
+    });
+    res.json(entries.reverse());
+  });
+
+  // --- REPORTS & ANALYTICS ---
+  router.get('/reports', requirePerm('reports'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const from = String(req.query.from || '2020-01-01');
+    const to = String(req.query.to || '2099-12-31');
+
+    const salesByMed = db
+      .prepare(
+        `SELECT m.name, m.generic_name, SUM(si.qty_base) as qty_base,
+                SUM(si.line_total_paisas) as revenue_paisas, SUM(si.cogs_paisas) as cogs_paisas
+         FROM sale_items si
+         JOIN sales s ON si.sale_id = s.id
+         JOIN medicines m ON si.medicine_id = m.id
+         WHERE s.sale_date BETWEEN ? AND ?
+         GROUP BY m.id ORDER BY revenue_paisas DESC`
+      )
+      .all(from, to);
+
+    const salesByCashier = db
+      .prepare(
+        `SELECT u.full_name as cashier_name, COUNT(s.id) as invoice_count,
+                SUM(s.grand_total_paisas) as total_paisas
+         FROM sales s JOIN users u ON s.user_id = u.id
+         WHERE s.sale_date BETWEEN ? AND ?
+         GROUP BY u.id ORDER BY total_paisas DESC`
+      )
+      .all(from, to);
+
+    const salesSummary = db
+      .prepare(
+        `SELECT COALESCE(SUM(subtotal_paisas), 0) as gross_sales,
+                COALESCE(SUM(discount_paisas), 0) as discounts,
+                COALESCE(SUM(tax_paisas), 0) as taxes,
+                COALESCE(SUM(grand_total_paisas), 0) as net_billed,
+                COALESCE(SUM(total_cogs_paisas), 0) as cogs
+         FROM sales WHERE sale_date BETWEEN ? AND ?`
+      )
+      .get(from, to) as Record<string, number>;
+
+    const returnsSummary = db
+      .prepare(
+        `SELECT COALESCE(SUM(sr.total_paisas), 0) as returns_total,
+                COALESCE(SUM(sri.cogs_reversed_paisas), 0) as reversed_cogs
+         FROM sales_returns sr
+         LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
+         WHERE sr.return_date BETWEEN ? AND ?`
+      )
+      .get(from, to) as Record<string, number>;
+
+    const expensesByCategory = db
+      .prepare(
+        `SELECT category, SUM(amount_paisas) as total_paisas, COUNT(*) as count
+         FROM expenses WHERE expense_date BETWEEN ? AND ?
+         GROUP BY category ORDER BY total_paisas DESC`
+      )
+      .all(from, to);
+
+    const categorySales = db
+      .prepare(
+        `SELECT COALESCE(c.name, 'General') as category, SUM(si.line_total_paisas) as revenue_paisas
+         FROM sale_items si
+         JOIN sales s ON si.sale_id = s.id
+         JOIN medicines m ON si.medicine_id = m.id
+         LEFT JOIN medicine_categories c ON m.category_id = c.id
+         WHERE s.sale_date BETWEEN ? AND ?
+         GROUP BY c.id ORDER BY revenue_paisas DESC`
+      )
+      .all(from, to);
+
+    const paymentMethodBreakdown = db
+      .prepare(
+        `SELECT payment_method, COUNT(*) as count, COALESCE(SUM(grand_total_paisas), 0) as total_paisas
+         FROM sales WHERE sale_date BETWEEN ? AND ?
+         GROUP BY payment_method ORDER BY total_paisas DESC`
+      )
+      .all(from, to);
+
+    const productMovement = db
+      .prepare(
+        `SELECT m.id, m.name, m.generic_name, m.strength,
+                COALESCE(SUM(CASE WHEN s.sale_date BETWEEN ? AND ? THEN si.qty_base ELSE 0 END), 0) as sold_base,
+                COALESCE(SUM(CASE WHEN s.sale_date BETWEEN ? AND ? THEN si.line_total_paisas ELSE 0 END), 0) as revenue_paisas,
+                COALESCE((SELECT SUM(b.qty_base) FROM medicine_batches b WHERE b.medicine_id = m.id AND b.status = 'ACTIVE'), 0) as stock_base
+         FROM medicines m
+         LEFT JOIN sale_items si ON si.medicine_id = m.id
+         LEFT JOIN sales s ON si.sale_id = s.id
+         WHERE m.status = 'ACTIVE'
+         GROUP BY m.id
+         ORDER BY sold_base DESC, stock_base DESC`
+      )
+      .all(from, to, from, to) as Array<Record<string, unknown>>;
+
+    const purchasesSummary = db
+      .prepare(
+        `SELECT COUNT(*) as invoice_count, COALESCE(SUM(total_paisas), 0) as total_paisas, COALESCE(SUM(paid_paisas), 0) as paid_paisas
+         FROM purchases WHERE purchase_date BETWEEN ? AND ?`
+      )
+      .get(from, to) as Record<string, number>;
+
+    res.json({
+      salesByMed,
+      salesByCashier,
+      salesSummary,
+      returnsSummary,
+      expensesByCategory,
+      categorySales,
+      paymentMethodBreakdown,
+      fastMoving: productMovement.filter((p) => Number(p.sold_base) > 0).slice(0, 10),
+      slowMoving: [...productMovement].sort((a, b) => Number(a.sold_base) - Number(b.sold_base)).slice(0, 10),
+      purchasesSummary,
+    });
+  });
+
+  // --- USERS & ROLES ---
+  router.get('/roles', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db.prepare('SELECT * FROM roles ORDER BY id ASC').all() as Array<Record<string, unknown>>;
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        name: String(r.name),
+        description: String(r.description),
+        permissions: JSON.parse(String(r.permissions_json)),
+      }))
+    );
+  });
+
+  router.post('/roles', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const { name, description, permissions } = req.body as { name?: string; description?: string; permissions?: PermissionKey[] };
+    if (!name?.trim()) {
+      res.status(400).json({ error: 'Role name is required.' });
+      return;
+    }
+    const db = getDb();
+    const r = db
+      .prepare('INSERT INTO roles (name, description, permissions_json) VALUES (?, ?, ?)')
+      .run(name.trim(), description || '', JSON.stringify(permissions || []));
+    writeAuditLog(db, req.user!.id, req.user!.username, 'CREATE_ROLE', 'role', Number(r.lastInsertRowid), `Created role ${name.trim()}`);
+    res.status(201).json({ id: Number(r.lastInsertRowid) });
+  });
+
+  router.put('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const { permissions, description } = req.body as { permissions?: PermissionKey[]; description?: string };
+    const db = getDb();
+    db.prepare('UPDATE roles SET permissions_json = ?, description = COALESCE(?, description) WHERE id = ?').run(
+      JSON.stringify(permissions || []),
+      description ?? null,
+      id
+    );
+    writeAuditLog(db, req.user!.id, req.user!.username, 'UPDATE_ROLE', 'role', id, `Updated role #${id} permissions`);
+    res.json({ ok: true });
+  });
+
+  router.get('/users', requirePerm('users'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT u.id, u.username, u.full_name, u.role_id, u.active, u.last_login, u.created_at,
+                r.name as role_name, r.permissions_json
+         FROM users u JOIN roles r ON u.role_id = r.id ORDER BY u.id ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        username: String(r.username),
+        fullName: String(r.full_name),
+        roleId: Number(r.role_id),
+        roleName: String(r.role_name),
+        permissions: JSON.parse(String(r.permissions_json)),
+        active: Number(r.active) === 1,
+        lastLogin: r.last_login ? String(r.last_login) : null,
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/users', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const { username, fullName, password, roleId } = req.body as {
+      username?: string;
+      fullName?: string;
+      password?: string;
+      roleId?: number;
+    };
+    if (!username?.trim() || !fullName?.trim() || !password || password.length < 4 || !roleId) {
+      res.status(400).json({ error: 'Username, full name, password (min 4 chars), and role are required.' });
+      return;
+    }
+    const db = getDb();
+    const dup = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username.trim());
+    if (dup) {
+      res.status(400).json({ error: 'Username already exists.' });
+      return;
+    }
+    const r = db
+      .prepare('INSERT INTO users (username, full_name, password_hash, role_id, active, created_at) VALUES (?, ?, ?, ?, 1, ?)')
+      .run(username.trim(), fullName.trim(), hashPassword(password), roleId, new Date().toISOString());
+    writeAuditLog(db, req.user!.id, req.user!.username, 'CREATE_USER', 'user', Number(r.lastInsertRowid), `Created user ${username.trim()}`);
+    res.status(201).json({ id: Number(r.lastInsertRowid) });
+  });
+
+  router.put('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const { fullName, roleId, active, newPassword } = req.body as {
+      fullName?: string;
+      roleId?: number;
+      active?: boolean;
+      newPassword?: string;
+    };
+    const db = getDb();
+    if (newPassword && newPassword.length >= 4) {
+      db.prepare('UPDATE users SET full_name = ?, role_id = ?, active = ?, password_hash = ? WHERE id = ?').run(
+        String(fullName || '').trim(),
+        Number(roleId),
+        active ? 1 : 0,
+        hashPassword(newPassword),
+        id
+      );
+    } else {
+      db.prepare('UPDATE users SET full_name = ?, role_id = ?, active = ? WHERE id = ?').run(
+        String(fullName || '').trim(),
+        Number(roleId),
+        active ? 1 : 0,
+        id
+      );
+    }
+    writeAuditLog(db, req.user!.id, req.user!.username, 'UPDATE_USER', 'user', id, `Updated user #${id}`);
+    res.json({ ok: true });
+  });
+
+  // --- AUDIT LOGS ---
+  router.get('/audit-logs', (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 300').all() as Array<Record<string, unknown>>;
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        userId: Number(r.user_id),
+        username: String(r.username),
+        action: String(r.action),
+        entityType: String(r.entity_type),
+        entityId: String(r.entity_id),
+        details: String(r.details),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  // --- BACKUP & RESTORE ---
+  router.get('/backups', requirePerm('backup'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const rows = db.prepare('SELECT * FROM backup_history ORDER BY id DESC LIMIT 100').all() as Array<Record<string, unknown>>;
+    res.json(
+      rows.map((r) => ({
+        id: Number(r.id),
+        backupName: String(r.backup_name),
+        filePath: String(r.file_path),
+        sizeBytes: Number(r.size_bytes),
+        integrityStatus: String(r.integrity_status),
+        triggerType: String(r.trigger_type),
+        createdBy: String(r.created_by),
+        createdAt: String(r.created_at),
+      }))
+    );
+  });
+
+  router.post('/backups/create', requirePerm('backup'), (req: AuthedRequest, res: Response) => {
+    const settings = getSettingsMap();
+    const { customDirectory } = req.body as { customDirectory?: string };
+    try {
+      const result = createDatabaseBackup('MANUAL', req.user!.username, customDirectory || settings.backupDirectory);
+      writeAuditLog(getDb(), req.user!.id, req.user!.username, 'CREATE_BACKUP', 'backup', result.backupName, `Manual SQLite snapshot (${result.sizeBytes} bytes)`);
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/backups/integrity-check', requirePerm('backup'), (_req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const integrity = db.prepare('PRAGMA integrity_check;').get() as { integrity_check: string };
+    const fk = db.prepare('PRAGMA foreign_key_check;').all();
+    res.json({
+      sqliteIntegrity: integrity.integrity_check,
+      foreignKeyViolations: fk.length,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  router.post('/backups/restore', requirePerm('backup'), (req: AuthedRequest, res: Response) => {
+    const { backupId } = req.body as { backupId?: number };
+    const db = getDb();
+    const row = db.prepare('SELECT * FROM backup_history WHERE id = ?').get(Number(backupId)) as { file_path: string } | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Backup record not found.' });
+      return;
+    }
+    try {
+      restoreDatabaseFromFile(row.file_path, req.user!.username);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/backups/download/:id', requirePerm('backup'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const row = db.prepare('SELECT backup_name, file_path FROM backup_history WHERE id = ?').get(Number(req.params.id)) as
+      | { backup_name: string; file_path: string }
+      | undefined;
+    if (!row || !fs.existsSync(row.file_path)) {
+      res.status(404).json({ error: 'Backup file not found on disk.' });
+      return;
+    }
+    res.download(row.file_path, row.backup_name);
+  });
+
+  return router;
+}
+
+function mapSaleRow(r: Record<string, unknown>) {
+  return {
+    id: Number(r.id),
+    invoiceNo: String(r.invoice_no),
+    customerId: Number(r.customer_id),
+    customerName: String(r.customer_name || 'Walk-in Customer'),
+    customerPhone: String(r.customer_phone || '-'),
+    saleDate: String(r.sale_date),
+    subtotalPaisas: Number(r.subtotal_paisas),
+    discountPercent: Number(r.discount_percent),
+    discountPaisas: Number(r.discount_paisas),
+    taxPaisas: Number(r.tax_paisas),
+    grandTotalPaisas: Number(r.grand_total_paisas),
+    paidPaisas: Number(r.paid_paisas),
+    changePaisas: Number(r.change_paisas),
+    creditPaisas: Number(r.credit_paisas),
+    paymentMethod: String(r.payment_method),
+    paymentSplit: r.payment_split_json ? JSON.parse(String(r.payment_split_json)) : null,
+    totalCogsPaisas: Number(r.total_cogs_paisas),
+    status: String(r.status),
+    notes: String(r.notes || ''),
+    userId: Number(r.user_id),
+    cashierName: String(r.cashier_name || ''),
+    createdAt: String(r.created_at),
+  };
+}
+
+function fetchSaleWithItems(saleId: number) {
+  const db = getDb();
+  const s = db
+    .prepare(
+      `SELECT s.*, c.name as customer_name, c.phone as customer_phone, u.full_name as cashier_name
+       FROM sales s
+       JOIN customers c ON s.customer_id = c.id
+       JOIN users u ON s.user_id = u.id
+       WHERE s.id = ?`
+    )
+    .get(saleId) as Record<string, unknown> | undefined;
+  if (!s) return null;
+
+  const items = db
+    .prepare(
+      `SELECT si.*, m.name as medicine_name, m.generic_name, m.box_to_strip, m.strip_to_tablet
+       FROM sale_items si JOIN medicines m ON si.medicine_id = m.id WHERE si.sale_id = ?`
+    )
+    .all(saleId) as Array<Record<string, unknown>>;
+
+  return {
+    ...mapSaleRow(s),
+    items: items.map((i) => ({
+      id: Number(i.id),
+      saleId: Number(i.sale_id),
+      medicineId: Number(i.medicine_id),
+      medicineName: String(i.medicine_name),
+      genericName: String(i.generic_name),
+      unit: String(i.unit),
+      qty: Number(i.qty),
+      qtyBase: Number(i.qty_base),
+      boxToStrip: Number(i.box_to_strip),
+      stripToTablet: Number(i.strip_to_tablet),
+      unitPricePaisas: Number(i.unit_price_paisas),
+      lineDiscountPaisas: Number(i.line_discount_paisas),
+      lineTotalPaisas: Number(i.line_total_paisas),
+      cogsPaisas: Number(i.cogs_paisas),
+      returnedQtyBase: Number(i.returned_qty_base),
+    })),
+  };
+}

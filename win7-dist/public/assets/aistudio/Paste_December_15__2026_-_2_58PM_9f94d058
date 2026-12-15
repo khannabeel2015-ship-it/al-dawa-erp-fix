@@ -1,0 +1,1324 @@
+# MASTER PROJECT PROMPT
+# AL-DAWA MEDICOS — ULTIMATE PROFESSIONAL PHARMACY ERP & POS
+
+## 1. YOUR ROLE
+
+Act as a senior Java desktop software architect, professional JavaFX developer, pharmacy ERP specialist, database engineer, QA engineer and world-class UI/UX designer.
+
+Your task is to design, develop, test and deliver a complete, professional, production-ready retail pharmacy ERP for:
+
+**Business Name:** Al-Dawa Medicos  
+**Business Address:** Aqsa Masjid, Main Mominabad Road, Karachi, Pakistan  
+**Application Type:** Offline Windows Desktop Pharmacy ERP  
+**Primary Computer:** One PC  
+**Primary Operating System:** Windows 7 Service Pack 1, 64-bit  
+**Target Display:** 1280 × 800  
+**Currency:** Pakistani Rupees (Rs.)
+
+This is a real pharmacy business application, not a demo, prototype, sample project or incomplete template.
+
+Build a fully working application with real database operations, complete workflows, accurate calculations and professional interface design.
+
+---
+
+# 2. MOST IMPORTANT PROJECT PHILOSOPHY
+
+The entire application must follow these priorities, in this order:
+
+1. Completely keyboard-controlled operation.
+2. Extremely simple and easy to understand.
+3. Fast and responsive performance.
+4. Accurate pharmacy stock and financial calculations.
+5. Professional, modern commercial appearance.
+6. Advanced features without overwhelming the user.
+7. Reliable data protection and recovery.
+
+**Core philosophy: ADVANCED INSIDE, INCREDIBLY SIMPLE OUTSIDE.**
+
+Imagine the user has absolutely no mouse and almost no computer experience.
+
+The application should be so straightforward that even a complete beginner can understand how to make a sale, add a medicine, receive a payment and print a bill without reading a manual.
+
+Do not sacrifice powerful features. Instead, make advanced features easy to find and use when needed.
+
+---
+
+# 3. NON-NEGOTIABLE: ZERO-MOUSE OPERATION
+
+This is the highest-priority technical and design requirement.
+
+Assume the user DOES NOT HAVE A MOUSE.
+
+Do not build a mouse-based application and add a few keyboard shortcuts afterward.
+
+Build a true keyboard-first application from the beginning.
+
+Every single operation must work without a mouse.
+
+This includes:
+- Every screen and navigation menu.
+- Every button and toolbar.
+- Every form and input.
+- Every dropdown and selection.
+- Every table and list.
+- Every popup and dialog.
+- Every search function.
+- Every report.
+- Every print operation.
+- Every backup and restore operation.
+- Every setting and configuration.
+- Every user-management function.
+
+Absolutely no essential feature may require:
+- Mouse clicking.
+- Dragging.
+- Hovering.
+- Mouse-wheel scrolling.
+- Drag-and-drop.
+- Clicking a field before typing.
+- Using a mouse to select a table row.
+- Mouse-only context menus.
+
+## Global keyboard controls
+
+Implement predictable Windows-style keyboard navigation.
+
+| Key | Action |
+|---|---|
+| Tab | Next control |
+| Shift + Tab | Previous control |
+| Enter | Activate / Confirm |
+| Space | Select / Toggle |
+| Escape | Cancel / Close |
+| Arrow keys | Navigate menus, lists and tables |
+| Page Up | Previous page |
+| Page Down | Next page |
+| Home | First item |
+| End | Last item |
+| Ctrl + K | Open command launcher |
+| Ctrl + F | Search current screen |
+| Ctrl + S | Save current record |
+| Ctrl + N | Create new record |
+| F1 | Contextual help |
+| F2 | Open POS / New Sale |
+| F3 | Medicine search |
+| F4 | Customer selection |
+| F5 | Complete sale |
+| F6 | Complete sale and print |
+| F7 | Hold sale |
+| F8 | Payment |
+| F9 | Print last bill |
+| F10 | Main navigation |
+| Alt + Left | Return to previous screen |
+
+Avoid shortcut conflicts with normal typing and operating-system shortcuts.
+
+All shortcuts must be documented and configurable where appropriate.
+
+## Keyboard focus rules
+
+- Always display a clearly visible focus indicator.
+- Automatically focus the first useful input when opening a screen.
+- Never require clicking an input to start typing.
+- Maintain a logical Tab order.
+- Never lose keyboard focus unexpectedly.
+- When a dialog closes, restore focus to the previous useful control.
+- After saving, move focus to the next logical action.
+- Ensure every control can be reached and activated with a keyboard.
+- Never make essential information available only on hover.
+
+## Keyboard command launcher
+
+Ctrl + K must open a universal command launcher.
+
+The user can type:
+- New Sale
+- Add Medicine
+- New Purchase
+- Find Customer
+- Receive Customer Payment
+- Supplier Payment
+- Stock Adjustment
+- Sales History
+- Expenses
+- Reports
+- Backup
+- Settings
+
+Use Up/Down arrows to navigate results and Enter to open the selected action.
+
+The command launcher must be fast, searchable and usable entirely through the keyboard.
+
+---
+
+# 4. TECHNOLOGY AND WINDOWS COMPATIBILITY
+
+Use the following technology stack:
+
+- Programming language: Java.
+- User interface: JavaFX.
+- Database: SQLite.
+- Database access: JDBC.
+- Architecture: MVC or a clean layered architecture.
+- UI styling: JavaFX CSS.
+- Reports: A Java-compatible reporting solution such as JasperReports.
+- Printing: Java Print Service / compatible Windows printing.
+- Build system: Maven using versions compatible with the selected Java runtime.
+- Installer: Inno Setup or another Windows 7-compatible installer.
+
+## Windows 7 compatibility is mandatory
+
+The application must genuinely run on Windows 7 Service Pack 1, 64-bit.
+
+Use a Java 8 / JavaFX 8 compatible implementation as the baseline, subject to verification of all selected dependencies.
+
+Do not use APIs, libraries, Java language features, installers or runtime components that require newer Windows versions.
+
+Do not assume that modern JavaFX releases support Windows 7.
+
+The final installer must include or install a compatible Java runtime so the user does not need to install Java manually.
+
+The user must not need:
+- Command Prompt.
+- Maven.
+- Gradle.
+- Python.
+- Node.js.
+- Source-code editing.
+- Manual database configuration.
+- Manual Java configuration.
+
+Create a normal Windows installation experience with a desktop shortcut and Start Menu shortcut.
+
+Also verify whether the exact selected Java runtime and installer can run on a clean Windows 7 SP1 64-bit environment.
+
+If any requirement cannot be supported, identify it before implementation. Do not falsely claim compatibility.
+
+---
+
+# 5. APPROVED UI DESIGN — DESIGN A: ENTERPRISE LIGHT
+
+Use the approved Design A with a spacious layout.
+
+The application must look like premium commercial desktop software, not an ordinary homemade Tkinter-style application.
+
+## Visual identity
+
+- Main sidebar: Deep navy (#172B4D).
+- Workspace: White (#FFFFFF).
+- Window background: Light grey (#F3F5F9).
+- Primary accent: Muted blue (#3978D5).
+- Text: Dark charcoal.
+- Secondary text: Muted grey.
+- Typography: Segoe UI or a compatible clean font.
+- Borders: Subtle and professional.
+- Shadows: Light and restrained.
+- Icons: Consistent professional icons.
+
+## Layout
+
+- Sidebar approximately 220px wide.
+- Top navigation approximately 64px high.
+- Spacious content area.
+- Consistent alignment.
+- Professional data tables.
+- Clearly separated sections.
+- Large readable labels.
+- Comfortable spacing.
+- No unnecessary decorative elements.
+
+## Screen requirements
+
+- Optimize for 1280 × 800.
+- Important screens should fit without unnecessary scrolling.
+- POS must fit the available screen.
+- Avoid horizontal scrolling.
+- Do not hide essential actions below the visible screen.
+- Sidebar must collapse and expand using keyboard controls.
+- A visible restore control must always remain available.
+- All screen layouts must be consistent.
+
+Use subtle animations only where they improve usability. Do not sacrifice performance.
+
+---
+
+# 6. EXTREMELY SIMPLE USER EXPERIENCE
+
+Every module must have three levels of functionality.
+
+**Level 1 — Basic:** Everyday actions visible immediately.
+
+**Level 2 — More Options:** Additional useful controls.
+
+**Level 3 — Advanced:** Detailed settings, reports and configurations.
+
+Do not overwhelm the user with technical fields.
+
+Use:
+- Simple names.
+- Clear icons.
+- Short forms.
+- Sensible defaults.
+- Helpful instructions.
+- Automatic calculations.
+- Clear success and error messages.
+- Consistent Save and Cancel actions.
+
+Avoid complicated terminology.
+
+For example, use:
+- New Sale instead of Create Transaction.
+- Receive Payment instead of Account Settlement.
+- Stock Available instead of Inventory Balance.
+- Customer Due instead of Accounts Receivable.
+- Supplier Due instead of Accounts Payable.
+
+Do not ask the user to calculate anything manually.
+
+Use confirmation dialogs only for genuinely dangerous or irreversible operations.
+
+Avoid unnecessary popups after routine sales, purchases and payments.
+
+---
+
+# 7. MAIN NAVIGATION
+
+Use a clean, keyboard-accessible sidebar.
+
+Display these primary sections:
+
+1. Dashboard
+2. New Sale
+3. Medicines
+4. Stock Management
+5. Purchases
+6. Sales History
+7. Customers
+8. Suppliers
+9. Expenses
+10. Cashbook
+11. Reports
+12. Backup & Restore
+13. Settings
+14. User Management
+
+Organize additional features inside their relevant modules instead of filling the sidebar with dozens of options.
+
+Every module must be reachable using the keyboard.
+
+---
+
+# 8. DASHBOARD
+
+Create a professional dashboard showing:
+
+- Today's sales.
+- Today's purchases.
+- Today's gross profit.
+- Cash in hand.
+- Customer outstanding balance.
+- Supplier outstanding balance.
+- Today's expenses.
+- Total stock value.
+- Low-stock medicines.
+- Near-expiry medicines.
+- Expired stock.
+- Recent sales.
+- Recent purchases.
+
+Include useful charts for:
+- Daily sales.
+- Monthly sales.
+- Monthly profit.
+- Expenses.
+- Sales performance.
+
+Dashboard figures must come from real database records, not sample or hardcoded values.
+
+Allow the user to navigate dashboard sections without a mouse.
+
+---
+
+# 9. PROFESSIONAL PHARMACY POS — HIGHEST BUSINESS PRIORITY
+
+The POS must be extremely fast, clean and easy.
+
+It should be possible to complete an ordinary sale using only the keyboard.
+
+## POS layout
+
+Provide:
+
+- Medicine search area.
+- Search results.
+- Selected medicine details.
+- Shopping cart.
+- Unit selector.
+- Quantity controls.
+- Customer selection.
+- Discount.
+- Subtotal.
+- Total.
+- Amount received.
+- Change.
+- Remaining balance.
+- Payment method.
+- Complete Sale.
+- Complete Sale & Print.
+- Hold Sale.
+
+Keep the total amount prominent and easy to read.
+
+## Medicine search
+
+Support searching by:
+- Medicine name.
+- Barcode.
+- Generic name.
+- Brand.
+- Product code.
+
+Search results should update immediately while typing.
+
+Support keyboard navigation through results.
+
+Enter adds the selected medicine.
+
+## Complete keyboard POS workflow
+
+1. Press F2 to open POS.
+2. Medicine search receives focus automatically.
+3. Type medicine name or barcode.
+4. Navigate results with Up/Down arrows.
+5. Press Enter to select the medicine.
+6. Choose Tablet, Strip or Box.
+7. Enter quantity.
+8. Press Enter to add to cart.
+9. Continue adding medicines.
+10. Press F4 to select a customer if needed.
+11. Press F8 to enter payment.
+12. Enter the received amount.
+13. Show change or remaining balance automatically.
+14. Press F5 to complete the sale.
+15. Press F6 to complete the sale and print the bill.
+
+After completing a sale, automatically prepare a fresh POS screen and focus medicine search.
+
+Do not require the user to click anywhere.
+
+## POS keyboard controls
+
+- F2: New Sale.
+- F3: Focus medicine search.
+- F4: Customer selection.
+- F5: Complete Sale.
+- F6: Complete Sale & Print.
+- F7: Hold Sale.
+- F8: Payment.
+- F9: Print Last Bill.
+- Alt + 1: Tablet.
+- Alt + 2: Strip.
+- Alt + 3: Box.
+- Plus: Increase quantity.
+- Minus: Decrease quantity.
+- Delete: Remove selected cart item.
+- Enter: Add selected medicine.
+
+Use context-aware shortcuts so normal typing is not accidentally interrupted.
+
+## Payment calculation
+
+Example:
+
+Bill total: Rs. 180  
+Amount received: Rs. 200  
+Change: Rs. 20
+
+If the received amount is less than the total:
+- Show the remaining amount.
+- Allow partial payment if permitted by customer/account settings.
+- Record the outstanding balance accurately.
+
+If the received amount is greater:
+- Calculate change automatically.
+- Record the actual amount retained as payment.
+- Never incorrectly add the returned change to cash in hand.
+
+## Sale completion
+
+Provide two independent actions:
+
+1. Complete Sale.
+2. Complete Sale & Print.
+
+Do not automatically print every bill.
+
+Do not show unnecessary confirmation popups after completing a sale.
+
+Prevent duplicate bills if Enter or a shortcut is pressed repeatedly.
+
+Do not lose cart information if an unexpected error occurs.
+
+---
+
+# 10. CRITICAL: THREE-UNIT MEDICINE INVENTORY SYSTEM
+
+This is a mandatory business requirement.
+
+A single medicine must be sellable in three different units:
+
+1. Tablet.
+2. Strip.
+3. Box.
+
+Each unit must have its own selling price.
+
+Example:
+
+Medicine: Paracetamol
+
+1 Box = 10 Strips  
+1 Strip = 10 Tablets  
+1 Box = 100 Tablets
+
+Example selling prices:
+
+- Tablet: Rs. 2
+- Strip: Rs. 20
+- Box: Rs. 200
+
+These are example values only. The user must be able to configure conversion ratios and prices.
+
+## Inventory logic
+
+Always maintain stock internally using the smallest unit.
+
+When a purchase is entered:
+- Convert purchased units into the smallest unit.
+- Increase stock accurately.
+
+When a sale is entered:
+- Convert the selected unit into the smallest unit.
+- Reduce stock accurately.
+
+Examples:
+- Selling 2 strips reduces stock by 20 tablets.
+- Selling 1 box reduces stock by 100 tablets.
+- Selling 5 tablets reduces stock by 5 tablets.
+
+## Mandatory rules
+
+- Each unit has its own selling price.
+- Purchase price and cost calculations must remain accurate.
+- Unit conversion ratios are configurable.
+- Stock must never become negative unless an explicitly authorized override is configured.
+- Unit selection must never deselect the medicine.
+- Editing quantity or unit must update the cart instantly.
+- Return transactions must reverse the original stock movement correctly.
+- Stock adjustments must maintain an audit trail.
+
+Support configurable units for medicines with different packaging. Do not assume every medicine uses identical conversion ratios.
+
+---
+
+# 11. MEDICINE MANAGEMENT
+
+Provide:
+
+- Add medicine.
+- Edit medicine.
+- Search medicine.
+- Barcode.
+- Product name.
+- Generic name.
+- Brand.
+- Category.
+- Manufacturer.
+- Strength.
+- Dosage form.
+- Purchase price.
+- Selling prices by unit.
+- Conversion ratios.
+- Minimum stock level.
+- Supplier.
+- Batch information.
+- Expiry information.
+- Active/inactive status.
+
+Allow medicine import and export using CSV and Excel-compatible files.
+
+Provide a simple import preview and validation process.
+
+Detect duplicates and invalid records before importing.
+
+---
+
+# 12. STOCK AND BATCH MANAGEMENT
+
+Provide:
+
+- Current stock.
+- Stock by unit.
+- Stock by batch.
+- Stock value.
+- Stock adjustment.
+- Stock transfer or correction if needed.
+- Low-stock alerts.
+- Expiry alerts.
+- Expired stock.
+- Batch history.
+- Stock movement history.
+- Opening stock entry.
+
+Use FEFO (First Expiry, First Out) when suggesting batches for sale.
+
+Do not silently delete stock movements.
+
+Every adjustment must record date, quantity, reason and user.
+
+---
+
+# 13. EXPIRY MANAGEMENT
+
+Show:
+
+- Expired medicines.
+- Medicines expiring within 30 days.
+- Medicines expiring within 60 days.
+- Medicines expiring within 90 days.
+- Batch-wise expiry details.
+
+Allow expiry thresholds to be configured.
+
+Provide clear alerts on the dashboard.
+
+Prevent accidental sale of expired batches by default.
+
+Allow authorized overrides only if explicitly enabled, with an audit record.
+
+---
+
+# 14. PURCHASE MANAGEMENT
+
+Provide:
+
+- New purchase.
+- Purchase invoice number.
+- Supplier.
+- Purchase date.
+- Medicine selection.
+- Batch number.
+- Expiry date.
+- Quantity.
+- Unit.
+- Purchase rate.
+- Discount.
+- Tax, if applicable.
+- Total.
+- Amount paid.
+- Remaining supplier payable.
+
+Support partial payments.
+
+Automatically increase inventory using the correct unit conversion.
+
+Provide purchase history and purchase returns.
+
+Allow purchase entry completely through the keyboard.
+
+---
+
+# 15. SALES HISTORY AND RETURNS
+
+Provide:
+
+- Search bills.
+- Search by invoice number.
+- Search by customer.
+- Search by medicine.
+- Filter by date.
+- View bill details.
+- Reprint bill.
+- Edit or void only through controlled, permission-based processes.
+- Sales returns.
+- Return history.
+
+A return must correctly update stock, customer balance, sales figures and cash records.
+
+Never erase original transactions without an auditable reversal.
+
+---
+
+# 16. CUSTOMER MANAGEMENT
+
+Provide:
+
+- Customer name.
+- Phone number.
+- Address.
+- Opening balance.
+- Current balance.
+- Customer ledger.
+- Sales history.
+- Payment history.
+- Credit limit.
+- Customer search by name or phone number.
+
+Display customer credit clearly.
+
+Customer ID may exist internally, but everyday search must be by customer name or phone number.
+
+## Customer payment without a sale
+
+Add a dedicated Receive Customer Payment option in the main navigation and POS/sidebar.
+
+It must work even when the cart is empty.
+
+Example:
+
+Customer owes Rs. 5,000.  
+Customer pays Rs. 2,000.  
+Remaining balance: Rs. 3,000.
+
+Record the payment and update the ledger automatically.
+
+---
+
+# 17. SUPPLIER MANAGEMENT
+
+Provide:
+
+- Supplier name.
+- Phone number.
+- Address.
+- Opening payable.
+- Current payable.
+- Supplier ledger.
+- Purchase history.
+- Payment history.
+
+Allow supplier payments without creating a purchase.
+
+Example:
+
+Supplier payable: Rs. 20,000.  
+Payment: Rs. 5,000.  
+Remaining payable: Rs. 15,000.
+
+Record every payment and update cash accurately.
+
+---
+
+# 18. EXPENSE MANAGEMENT
+
+Provide simple expense entry:
+
+- Date.
+- Category.
+- Description.
+- Amount.
+- Payment method.
+- Notes.
+
+Suggested categories:
+- Rent.
+- Electricity.
+- Salaries.
+- Transport.
+- Maintenance.
+- Other expenses.
+
+Allow custom categories.
+
+Expenses must automatically affect cashbook and profit reports appropriately.
+
+---
+
+# 19. CASHBOOK AND FINANCIAL MANAGEMENT
+
+Maintain accurate cash movement records.
+
+Track:
+- Opening cash.
+- Cash sales.
+- Cash received from customers.
+- Supplier payments.
+- Purchases paid in cash.
+- Expenses.
+- Customer refunds.
+- Other cash in.
+- Other cash out.
+- Closing cash.
+
+Show current cash in hand clearly.
+
+Do not confuse sales totals with actual cash received.
+
+Support multiple payment methods if configured, including cash, bank transfer and card.
+
+All financial entries must have traceable source transactions.
+
+---
+
+# 20. DISCOUNT AND LOSS PROTECTION
+
+Discount input must be percentage-based.
+
+Example:
+- Bill amount: Rs. 1,000.
+- Discount: 5%.
+- Discount amount: Rs. 50.
+- Final bill: Rs. 950.
+
+Provide configurable maximum discount limits.
+
+Prevent unauthorized discounts beyond the allowed limit.
+
+Warn or block transactions that fall below the configured cost protection threshold.
+
+Use the correct batch/unit cost when calculating margins.
+
+Allow authorized users to override restrictions with a recorded reason.
+
+---
+
+# 21. REPORTS AND BUSINESS ANALYTICS
+
+Provide:
+
+- Daily sales.
+- Weekly sales.
+- Monthly sales.
+- Yearly sales.
+- Gross profit.
+- Net profit.
+- Purchase report.
+- Expense report.
+- Cashbook report.
+- Customer outstanding report.
+- Supplier outstanding report.
+- Stock valuation.
+- Low-stock report.
+- Expiry report.
+- Fast-moving medicines.
+- Slow-moving medicines.
+- Best-selling products.
+- Sales by payment method.
+- Sales returns.
+- Purchase returns.
+- Discount report.
+
+Provide date filters and export to Excel-compatible CSV and PDF where supported.
+
+## Financial calculation rules
+
+Clearly distinguish:
+- Sales revenue.
+- Cost of goods sold.
+- Gross profit.
+- Expenses.
+- Net profit.
+- Cash received.
+- Outstanding customer balances.
+- Supplier payables.
+
+Use batch-aware cost calculations and a consistent inventory costing method, such as weighted average or FIFO. Document the selected method and apply it consistently.
+
+Do not present revenue as profit.
+
+Do not count customer payments as new sales.
+
+Do not count supplier payments as new expenses.
+
+---
+
+# 22. PRINTING AND RECEIPT DESIGN
+
+Create a compact, professional thermal receipt.
+
+Receipt requirements:
+
+**AL-DAWA MEDICOS**  
+Aqsa Masjid, Main Mominabad Road, Karachi
+
+Include:
+- Bill number.
+- Date and time.
+- Medicine name.
+- Unit.
+- Quantity.
+- Unit price.
+- Line total.
+- Subtotal.
+- Discount.
+- Grand total.
+- Amount received.
+- Change.
+- Remaining balance, if any.
+
+Do not include a licence number.
+
+Use a minimal paper-saving layout.
+
+Support common thermal printer widths such as 58mm and 80mm, subject to printer compatibility.
+
+Provide printer selection and print preview.
+
+Printing must work through keyboard controls.
+
+Never print automatically unless the user chooses Complete Sale & Print.
+
+The logo must appear correctly when configured. Store the logo in a reliable application data location and handle missing logos gracefully.
+
+---
+
+# 23. BACKUP AND RESTORE — CRITICAL DATA PROTECTION
+
+Use a local SQLite database.
+
+Store the database in a safe Windows application-data location, not inside a temporary directory or a folder that may be overwritten during updates.
+
+Provide:
+
+- Automatic backup after every completed sale.
+- Automatic daily backup.
+- Manual backup.
+- Selectable backup folder.
+- Backup history.
+- Restore backup.
+- Backup validation.
+- Clear success/failure messages.
+
+Use SQLite-safe backup procedures. Do not copy an active database in a way that risks corruption.
+
+Before restoring:
+- Validate the backup.
+- Create a safety backup of the current database.
+- Ask for confirmation.
+- Restore safely.
+- Verify the database opens correctly.
+
+Never delete the last valid backup automatically.
+
+Allow the user to change the backup location through keyboard navigation.
+
+---
+
+# 24. USER MANAGEMENT AND SECURITY
+
+Provide a reliable login system.
+
+Support:
+- Administrator.
+- Cashier.
+- Optional additional roles.
+
+Permissions should control:
+- Discounts.
+- Sales returns.
+- Stock adjustments.
+- Deleting or voiding transactions.
+- Financial reports.
+- Settings.
+- Backup and restore.
+- User management.
+
+The first-run setup must create the initial administrator account.
+
+Do not ship hardcoded default credentials.
+
+Provide secure password storage using a suitable password-hashing method.
+
+Do not lock the user out because of a broken login screen or failed setup.
+
+---
+
+# 25. FIRST-TIME SETUP WIZARD
+
+When the application opens for the first time, show a simple setup wizard.
+
+Guide the user through:
+
+1. Pharmacy name.
+2. Pharmacy address.
+3. Pharmacy logo.
+4. Currency.
+5. Receipt printer.
+6. Backup location.
+7. Administrator account.
+8. Basic business settings.
+
+Then explain how to:
+- Add the first medicine.
+- Enter opening stock.
+- Add a supplier.
+- Make the first sale.
+
+Allow the user to skip optional steps and complete them later.
+
+Do not require technical knowledge.
+
+---
+
+# 26. DATABASE DESIGN
+
+Use a properly normalized SQLite database.
+
+Create appropriate tables for:
+
+- users
+- roles
+- permissions
+- medicines
+- medicine_units
+- categories
+- brands
+- suppliers
+- customers
+- batches
+- purchases
+- purchase_items
+- purchase_payments
+- purchase_returns
+- purchase_return_items
+- sales
+- sale_items
+- sale_payments
+- sales_returns
+- sales_return_items
+- customer_payments
+- supplier_payments
+- expenses
+- expense_categories
+- stock_movements
+- cashbook
+- settings
+- backups
+- audit_logs
+
+Use:
+- Primary keys.
+- Foreign keys.
+- Appropriate indexes.
+- Database transactions.
+- Constraints.
+- Migration/version management.
+
+Enable SQLite foreign-key enforcement.
+
+Use atomic transactions for sales, purchases, returns and payments.
+
+If an operation fails halfway through, roll back all related database changes.
+
+Store monetary values using a consistent precision-safe strategy. Avoid floating-point rounding errors.
+
+---
+
+# 27. PERFORMANCE AND RELIABILITY
+
+The application must be fast and responsive.
+
+Requirements:
+- Fast startup.
+- Fast medicine search.
+- Efficient database queries.
+- No unnecessary full-screen refreshes.
+- No freezing during normal operations.
+- Responsive keyboard navigation.
+- Proper exception handling.
+- Clear error messages.
+- Database integrity checks.
+- Safe shutdown.
+- Reliable restart after power interruption.
+- Protection against duplicate transactions.
+
+Do not hide errors or silently ignore failed database operations.
+
+Do not display fake success messages.
+
+---
+
+# 28. APPLICATION INSTALLATION AND DELIVERY
+
+Deliver a complete Windows application.
+
+The final installation should provide:
+
+- Windows installer.
+- Bundled compatible runtime.
+- Desktop shortcut.
+- Start Menu shortcut.
+- Application icon.
+- Uninstaller.
+- Local database creation.
+- Backup folder configuration.
+- Easy update process.
+- User documentation.
+
+The user must be able to install and launch the application like an ordinary Windows program.
+
+Do not require Command Prompt, IDEs or manual dependency installation.
+
+Keep application files separate from business database and backup files so updates cannot erase business data.
+
+Deliver:
+1. Complete Java source code.
+2. Maven project.
+3. SQLite database initialization and migration scripts.
+4. Windows installer.
+5. Portable build if practical.
+6. Installation instructions.
+7. User guide.
+8. Keyboard shortcuts reference.
+9. Test report.
+10. Clean initial database with no test transactions.
+
+Do not include test customers, test medicines, fake sales or demonstration financial records in the production database.
+
+---
+
+# 29. MANDATORY DEVELOPMENT PROCESS
+
+Do not attempt to build the entire application as one untested block of code.
+
+Develop in controlled stages.
+
+## Stage 1 — Architecture and design
+
+- Confirm Windows 7-compatible technology.
+- Design database structure.
+- Design application architecture.
+- Produce complete screen wireframes.
+- Show the approved Enterprise Light interface.
+- Show the POS layout.
+- Show the keyboard navigation map.
+- Show every module's basic workflow.
+
+Do not replace Design A with a different design.
+
+## Stage 2 — Keyboard-first application foundation
+
+Build:
+- Main window.
+- Sidebar.
+- Navigation.
+- Command launcher.
+- Keyboard focus system.
+- Global shortcuts.
+- Database connection.
+- Settings storage.
+
+Physically test with the mouse disconnected.
+
+## Stage 3 — Medicines and inventory
+
+Build:
+- Medicine management.
+- Three-unit conversion.
+- Batch management.
+- Stock movements.
+- Expiry management.
+- Import/export.
+
+Test all conversion calculations before continuing.
+
+## Stage 4 — POS
+
+Build the complete POS.
+
+Test:
+- Medicine search.
+- Unit selection.
+- Quantity.
+- Discounts.
+- Payment.
+- Change.
+- Customer credit.
+- Sale completion.
+- Receipt printing.
+- Keyboard-only operation.
+
+Do not proceed until POS passes its acceptance tests.
+
+## Stage 5 — Purchases and accounts
+
+Build:
+- Purchases.
+- Suppliers.
+- Customers.
+- Payments.
+- Ledgers.
+- Expenses.
+- Cashbook.
+
+Verify all balances and cash movements.
+
+## Stage 6 — Reports and administration
+
+Build:
+- Dashboard.
+- Reports.
+- Analytics.
+- User management.
+- Settings.
+- Backup and restore.
+- Audit logs.
+
+## Stage 7 — Full testing and packaging
+
+Test the complete application, fix defects and produce the final Windows installer.
+
+---
+
+# 30. MANDATORY TESTING
+
+Do not claim the application is complete merely because it launches.
+
+Test every module and every important workflow.
+
+## Keyboard-only test
+
+Physically disconnect the mouse.
+
+Verify that the user can:
+
+- Start the application.
+- Log in.
+- Navigate all modules.
+- Add and edit medicines.
+- Enter purchases.
+- Manage batches.
+- Adjust stock.
+- Complete a sale.
+- Select all three units.
+- Receive customer payments.
+- Pay suppliers.
+- Enter expenses.
+- View reports.
+- Print receipts.
+- Create backups.
+- Restore backups.
+- Change settings.
+- Manage users.
+- Close the application.
+
+If any essential operation requires a mouse, the application fails acceptance.
+
+## Inventory tests
+
+Example:
+
+1 Box = 10 Strips  
+1 Strip = 10 Tablets
+
+Opening stock: 100 Boxes = 10,000 Tablets.
+
+Test:
+- Sell 2 Strips.
+- Sell 5 Tablets.
+- Sell 1 Box.
+
+Expected remaining stock:
+
+10,000 - 20 - 5 - 100 = 9,875 Tablets.
+
+Verify the displayed stock in all units.
+
+Also test:
+- Purchase conversion.
+- Returns.
+- Unit price calculations.
+- Batch selection.
+- Expired stock.
+- Low stock.
+- Insufficient stock.
+- Invalid conversion ratios.
+
+## Financial tests
+
+Test:
+- Cash sales.
+- Partial payments.
+- Customer credit.
+- Customer payments without sales.
+- Supplier payments without purchases.
+- Discounts.
+- Expenses.
+- Returns.
+- Change calculation.
+- Cashbook balances.
+- Profit calculations.
+
+Reconcile all totals against independently calculated expected values.
+
+## Reliability tests
+
+Test:
+- Restarting the application.
+- Unexpected shutdown.
+- Database backup.
+- Database restore.
+- Missing logo.
+- Missing printer.
+- Invalid input.
+- Duplicate key presses.
+- Failed database operations.
+- Large medicine lists.
+- Corrupted backup files.
+- Installation and uninstallation.
+- Windows 7 SP1 compatibility.
+
+Create a defect report and fix all critical and high-priority defects before delivery.
+
+---
+
+# 31. FINAL ACCEPTANCE CONDITIONS
+
+The project is complete only when all of the following are true:
+
+1. It runs on the specified Windows 7 SP1 64-bit environment.
+2. It installs like a normal Windows application.
+3. It uses a local SQLite database.
+4. It supports Tablet, Strip and Box with independent prices.
+5. Stock conversion is mathematically accurate.
+6. The POS is fast and easy to understand.
+7. The entire application works without a mouse.
+8. Every feature has a logical keyboard workflow.
+9. Customer and supplier balances are accurate.
+10. Cashbook and profit calculations are accurate.
+11. Receipts are compact and include the configured logo and pharmacy address.
+12. Automatic and manual backups work.
+13. Restore operations are safe.
+14. The application is tested, not merely compiled.
+15. The delivered production database is clean.
+16. No essential feature is missing or represented by a nonfunctional placeholder.
+
+# 32. ABSOLUTE DEVELOPMENT RULES
+
+- Do not remove a requirement without explicit approval.
+- Do not replace JavaFX with Python, Tkinter, Electron, Qt or a web application.
+- Do not change the approved Enterprise Light design.
+- Do not create a mouse-dependent interface.
+- Do not add unnecessary features that make ordinary tasks harder.
+- Do not use fake sample data in production.
+- Do not hardcode business calculations.
+- Do not silently ignore errors.
+- Do not claim Windows 7 compatibility without testing.
+- Do not deliver incomplete modules as finished.
+- Do not create a different interface in later development stages.
+- Preserve all approved requirements during updates.
+- If a requirement conflicts with Windows 7 compatibility, explain the conflict and propose a compatible solution before changing it.
+
+When updating the project, maintain a requirements checklist and regression-test previously completed features.
+
+# FINAL INSTRUCTION
+
+Build AL-DAWA MEDICOS as a premium, reliable, advanced retail pharmacy ERP with an exceptionally simple interface.
+
+The application must feel effortless to a beginner and powerful to an experienced pharmacy owner.
+
+The user should be able to run the entire pharmacy using ONLY a keyboard.
+
+**NO MOUSE REQUIRED. NO COMPLICATED WORKFLOWS. NO UNNECESSARY POPUPS. NO LOST DATA. NO INCOMPLETE FEATURES.**
+
+The final product must be a fully functional, thoroughly tested, Windows-installable pharmacy ERP — not just a design, prototype or code demonstration.
