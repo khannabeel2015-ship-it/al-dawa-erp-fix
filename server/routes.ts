@@ -594,11 +594,6 @@ export function createApiRouter(): express.Router {
     const unit2Name = String(body.unit2Name || 'Strip').trim();
     const unit3Enabled = body.unit3Enabled === false ? 0 : 1;
     const unit3Name = String(body.unit3Name || 'Box').trim();
-    const baseUnitName = String(body.baseUnitName || 'Tablet').trim();
-    const unit2Enabled = body.unit2Enabled === false ? 0 : 1;
-    const unit2Name = String(body.unit2Name || 'Strip').trim();
-    const unit3Enabled = body.unit3Enabled === false ? 0 : 1;
-    const unit3Name = String(body.unit3Name || 'Box').trim();
 
     if (!name || !barcode) {
       res.status(400).json({ error: 'Medicine name and barcode are required.' });
