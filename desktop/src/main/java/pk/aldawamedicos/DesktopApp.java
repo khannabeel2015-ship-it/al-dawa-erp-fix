@@ -20,6 +20,7 @@ import java.util.*;
  */
 public class DesktopApp extends Application {
     private Connection db;
+    private File databaseFile;
     private Stage stage;
     private BorderPane shell;
     private VBox content;
@@ -44,7 +45,8 @@ public class DesktopApp extends Application {
         Class.forName("org.sqlite.JDBC");
         File dir=new File(System.getenv("APPDATA"),"AlDawaMedicos");
         if(!dir.exists()&&!dir.mkdirs()) throw new IOException("Cannot create "+dir);
-        db=DriverManager.getConnection("jdbc:sqlite:"+new File(dir,"al_dawa_medicos.db").getAbsolutePath());
+        databaseFile=new File(dir,"al_dawa_medicos.db");
+        db=DriverManager.getConnection("jdbc:sqlite:"+databaseFile.getAbsolutePath());
         try(Statement q=db.createStatement()){
             q.execute("PRAGMA foreign_keys=ON");
             q.execute("PRAGMA journal_mode=WAL");
@@ -358,15 +360,27 @@ public class DesktopApp extends Application {
     private void reports(){content.getChildren().addAll(tile("TOTAL SALES",scalar("SELECT COALESCE(SUM(total),0) FROM sales")),tile("TOTAL PURCHASES",scalar("SELECT COALESCE(SUM(total),0) FROM purchases")),tile("TOTAL EXPENSES",scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")),tile("STOCK VALUE (COST NOT SET)",scalar("SELECT COUNT(*) FROM medicines WHERE stock_tablets<=reorder_level")),new Label("Low stock medicines"),table("SELECT id,name,stock_tablets,reorder_level,expiry FROM medicines WHERE stock_tablets<=reorder_level ORDER BY stock_tablets",new String[]{"ID","Medicine","Stock","Reorder","Expiry"}));}
     private void settings(){
         TextField disc=new TextField(setting("max_discount","10"));disc.setPromptText("Maximum discount %");TextField address=new TextField(setting("shop_address","Aqsa Masjid, Main Mominabad Road, Karachi"));address.setPromptText("Receipt address");
-        Button save=primary("SAVE SETTINGS");Label msg=new Label();save.setOnAction(e->{setSetting("max_discount",disc.getText());setSetting("shop_address",address.getText());msg.setText("Settings saved");});
-        content.getChildren().addAll(new Label("Default login is admin/admin123 and cashier/cashier123. Change passwords using the Users table only after secure password support is configured."),new HBox(8,new Label("Max discount %"),disc),new HBox(8,new Label("Receipt address"),address),save,msg,table("SELECT id,username,role FROM users",new String[]{"ID","Username","Role"}));
+        Button save=primary("SAVE SETTINGS");Label msg=new Label();save.setOnAction(e->{try{double d=Double.parseDouble(disc.getText());if(d<0||d>100)throw new Exception("Discount must be between 0 and 100.");setSetting("max_discount",disc.getText());setSetting("shop_address",address.getText());msg.setText("Settings saved");}catch(Exception ex){msg.setText(ex.getMessage());}});
+        PasswordField oldPass=new PasswordField(),newPass=new PasswordField(),confirmPass=new PasswordField();oldPass.setPromptText("Current password");newPass.setPromptText("New password (6+ characters)");confirmPass.setPromptText("Confirm new password");
+        Button change=primary("CHANGE MY PASSWORD");change.setOnAction(e->{try{
+            String stored;try(PreparedStatement p=db.prepareStatement("SELECT password FROM users WHERE username=?")){p.setString(1,username);try(ResultSet r=p.executeQuery()){if(!r.next())throw new Exception("User account not found.");stored=r.getString(1);}}
+            if(!stored.equals(oldPass.getText())&&!stored.equals(hashPassword(oldPass.getText())))throw new Exception("Current password is incorrect.");
+            if(newPass.getText().length()<6)throw new Exception("New password must contain at least 6 characters.");
+            if(!newPass.getText().equals(confirmPass.getText()))throw new Exception("New passwords do not match.");
+            try(PreparedStatement p=db.prepareStatement("UPDATE users SET password=? WHERE username=?")){p.setString(1,hashPassword(newPass.getText()));p.setString(2,username);p.executeUpdate();}
+            oldPass.clear();newPass.clear();confirmPass.clear();msg.setText("Password changed successfully.");
+        }catch(Exception ex){msg.setText("Password not changed: "+ex.getMessage());}});
+        content.getChildren().addAll(new Label("First sign-in defaults: admin / admin123 or cashier / cashier123. Change your password below before entering real data."),new HBox(8,new Label("Max discount %"),disc),new HBox(8,new Label("Receipt address"),address),save,new Label("Change your signed-in account password"),new HBox(8,oldPass,newPass,confirmPass,change),msg,table("SELECT id,username,role FROM users",new String[]{"ID","Username","Role"}));
     }
     private void backup(){
         TextField path=new TextField(setting("backup_dir",""));path.setPromptText("Backup folder (blank = default)");
-        Button save=primary("SAVE BACKUP FOLDER"),now=new Button("BACK UP NOW");Label msg=new Label();
+        Button save=primary("SAVE BACKUP FOLDER"),now=new Button("BACK UP NOW"),restore=new Button("RESTORE FROM BACKUP");Label msg=new Label();
         save.setOnAction(e->{setSetting("backup_dir",path.getText());msg.setText("Backup folder saved");});
         now.setOnAction(e->{try{backupNow();msg.setText("Backup created.");}catch(Exception ex){msg.setText(ex.getMessage());}});
-        content.getChildren().addAll(new Label("A backup is also attempted after sales and purchases."),path,new HBox(8,save,now),msg);
+        restore.setOnAction(e->{FileChooser fc=new FileChooser();fc.setTitle("Choose Al-Dawa database backup");fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQLite backup","*.db"));File source=fc.showOpenDialog(stage);if(source==null)return;
+            Alert confirm=new Alert(Alert.AlertType.CONFIRMATION,"This will replace the current pharmacy database. Continue?",ButtonType.YES,ButtonType.NO);confirm.setHeaderText("Restore backup");if(confirm.showAndWait().orElse(ButtonType.NO)!=ButtonType.YES)return;
+            try{try(Statement s=db.createStatement()){s.execute("PRAGMA wal_checkpoint(FULL)");}db.close();java.nio.file.Files.copy(source.toPath(),databaseFile.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);database();msg.setText("Backup restored. Reopen the screen to refresh the data.");}catch(Exception ex){msg.setText("Restore failed: "+ex.getMessage());}});
+        content.getChildren().addAll(new Label("Automatic backup after sales, purchases, payments and returns. Restore replaces the current database."),path,new HBox(8,save,now,restore),msg);
     }
 
     private void backupQuiet(){try{backupNow();}catch(Exception ignored){}}
@@ -375,7 +389,7 @@ public class DesktopApp extends Application {
         if(!dir.exists()&&!dir.mkdirs())throw new IOException("Cannot create backup folder "+dir);
         File out=new File(dir,"al_dawa_backup_"+new SimpleDateFormat("yyyyMMdd_HHmmss").format(new java.util.Date())+".db");
         try(Statement s=db.createStatement()){s.execute("PRAGMA wal_checkpoint(FULL)");}
-        try(InputStream in=new FileInputStream(new File(System.getenv("APPDATA"),"AlDawaMedicos\\al_dawa_medicos.db"));OutputStream os=new FileOutputStream(out)){byte[] b=new byte[8192];int n;while((n=in.read(b))>0)os.write(b,0,n);}
+        try(InputStream in=new FileInputStream(databaseFile);OutputStream os=new FileOutputStream(out)){byte[] b=new byte[8192];int n;while((n=in.read(b))>0)os.write(b,0,n);}
     }
 
 
