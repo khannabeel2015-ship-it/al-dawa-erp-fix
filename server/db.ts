@@ -831,9 +831,29 @@ const MIGRATIONS: Migration[] = [
       INSERT OR IGNORE INTO application_settings (key, value) VALUES ('setupCompleted', 'false');
     `,
   },
-];
-
-function runMigrations(db: DbLike): void {
+  {
+    version: 4,
+    name: 'daily_opening_closing_sessions',
+    sql: `
+      CREATE TABLE IF NOT EXISTS daily_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        business_date TEXT NOT NULL UNIQUE,
+        opening_cash_paisas INTEGER NOT NULL,
+        opened_at TEXT NOT NULL,
+        opened_by INTEGER NOT NULL REFERENCES users(id),
+        status TEXT NOT NULL DEFAULT 'OPEN' CHECK(status IN ('OPEN', 'CLOSED')),
+        closing_expected_paisas INTEGER,
+        closing_actual_paisas INTEGER,
+        closing_difference_paisas INTEGER,
+        closed_at TEXT,
+        closed_by INTEGER REFERENCES users(id),
+        opening_notes TEXT NOT NULL DEFAULT '',
+        closing_notes TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_daily_sessions_status ON daily_sessions(status, business_date);
+    `,
+  },
+];\n\nfunction runMigrations(db: DbLike): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
