@@ -1017,7 +1017,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   {medForm.unit2Enabled && <div className="grid grid-cols-2 gap-2">
                     <input value={medForm.unit2Name} onChange={(e) => setMedForm({ ...medForm, unit2Name: e.target.value })} placeholder="Unit 2 name (Strip)" className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" />
                     <label className="text-xs text-[#64748B]">Contains base units
-                      <input type="number" min={1} value={medForm.unit2Factor} onChange={(e) => setMedForm({ ...medForm, unit2Factor: e.target.value, stripToTablet: e.target.value })} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" />
+                      <input type="number" min={1} value={medForm.unit2Factor} onChange={(e) => { const factor = Math.max(1, Number(e.target.value) || 1); const outer = Math.max(1, Number(medForm.unit3Factor) || 1); const price = Number(medForm.boxPrice); setMedForm((current) => ({ ...current, unit2Factor: e.target.value, stripToTablet: e.target.value, ...(autoUnitPrices && current.boxPrice.trim() !== '' && Number.isFinite(price) ? { stripPrice: (price / outer).toFixed(2), tabletPrice: (price / (factor * outer)).toFixed(2) } : {}) })); }} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" />
                     </label>
                   </div>}
                 </div>
@@ -1026,7 +1026,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   {medForm.unit3Enabled && <div className="grid grid-cols-2 gap-2">
                     <input value={medForm.unit3Name} onChange={(e) => setMedForm({ ...medForm, unit3Name: e.target.value })} placeholder="Unit 3 name (Box)" className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" />
                     <label className="text-xs text-[#64748B]">Contains Unit 2 units
-                      <input type="number" min={1} value={medForm.unit3Factor} onChange={(e) => setMedForm({ ...medForm, unit3Factor: e.target.value, boxToStrip: e.target.value })} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" />
+                      <input type="number" min={1} value={medForm.unit3Factor} onChange={(e) => { const factor = Math.max(1, Number(e.target.value) || 1); const inner = Math.max(1, Number(medForm.unit2Factor) || 1); const price = Number(medForm.boxPrice); setMedForm((current) => ({ ...current, unit3Factor: e.target.value, boxToStrip: e.target.value, ...(autoUnitPrices && current.boxPrice.trim() !== '' && Number.isFinite(price) ? { stripPrice: (price / factor).toFixed(2), tabletPrice: (price / (factor * inner)).toFixed(2) } : {}) })); }} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" />
                     </label>
                   </div>}
                 </div>
