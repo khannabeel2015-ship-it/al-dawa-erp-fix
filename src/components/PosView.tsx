@@ -3,7 +3,6 @@ import { PauseCircle, PlayCircle, Printer, Search, Trash2, UserCheck, CreditCard
 import {
   apiFetch,
   formatPkr,
-  formatThreeUnitStock,
   formatMedicineStock,
   getUnitFactor,
   getUnitPricePaisas,
@@ -194,7 +193,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
     if (!settings.allowNegativeStock && alreadyInCartBase + neededBase > med.totalStockBase) {
       setErrorMsg(
-        `Insufficient stock for ${med.name}. Stock Available: ${formatThreeUnitStock(med.totalStockBase, med.boxToStrip, med.stripToTablet)}.`
+        `Insufficient stock for ${med.name}. Stock Available: ${formatMedicineStock(med)}.`
       );
       return;
     }
