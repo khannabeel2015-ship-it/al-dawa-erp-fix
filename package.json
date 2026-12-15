@@ -65,6 +65,9 @@
       ],
       "artifactName": "Al-Dawa-Medicos-Original-UI-Windows7-${version}.${ext}"
     },
-    "electronVersion": "21.4.4"
+    "electronVersion": "21.4.4",
+    "asarUnpack": [
+      "win7-dist/**"
+    ]
   }
 }
