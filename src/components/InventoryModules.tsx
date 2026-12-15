@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Download, Plus, Search, Upload, Edit2, Trash2, ChevronDown } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr, formatMedicineStock, toPaisas } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, formatMedicineStock, getEnabledUnits, getUnitLabel, toPaisas } from '../lib/api';
 import type {
   AppSettings,
   Manufacturer,
@@ -776,9 +776,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   onChange={(e) => setAdjUnit(e.target.value as SellingUnit)}
                   className="w-full px-2 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
                 >
-                  <option value="TABLET">Tablet</option>
-                  <option value="STRIP">Strip</option>
-                  <option value="BOX">Box</option>
+                  {(() => { const batch = batches.find((b) => String(b.id) === adjBatchId); const med = medicines.find((m) => m.id === batch?.medicineId); return getEnabledUnits(med).map((u) => <option key={u} value={u}>{getUnitLabel(med, u)}</option>); })()}
                 </select>
               </div>
               <div>
