@@ -960,7 +960,8 @@ export function TransactionsModules({
                         next[idx] = {
                           ...it,
                           medicineId: e.target.value,
-                          unitCostRupees: med ? (med.purchasePricePaisas / 100).toString() : it.unitCostRupees,
+                          unit: med ? getEnabledUnits(med).slice(-1)[0] : it.unit,
+                          unitCostRupees: med ? (getUnitPricePaisas(med, getEnabledUnits(med).slice(-1)[0]) / 100).toString() : it.unitCostRupees,
                         };
                         setPurItems(next);
                       }}
