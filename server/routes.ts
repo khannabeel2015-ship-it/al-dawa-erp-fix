@@ -1784,6 +1784,75 @@ export function createApiRouter(): express.Router {
     }
   });
 
+  router.post('/purchases/:id/edit-prices', requirePerm('purchases'), (req: AuthedRequest, res: Response) => {
+    const purchaseId = Number(req.params.id);
+    const body = req.body as { itemCosts?: Array<{ itemId: number; unitCostPaisas: number }> };
+    if (!Number.isInteger(purchaseId) || purchaseId <= 0 || !Array.isArray(body.itemCosts) || body.itemCosts.length === 0) {
+      res.status(400).json({ error: 'A valid purchase and updated item prices are required.' });
+      return;
+    }
+    try {
+      const result = runInTransaction((tx) => {
+        const purchase = tx.prepare('SELECT id, purchase_no, supplier_id, paid_paisas, discount_paisas, tax_paisas FROM purchases WHERE id = ?').get(purchaseId) as
+          | { id: number; purchase_no: string; supplier_id: number; paid_paisas: number; discount_paisas: number; tax_paisas: number }
+          | undefined;
+        if (!purchase) throw new Error('Purchase bill not found.');
+        const items = tx.prepare('SELECT id, medicine_id, batch_id, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, batch_number FROM purchase_items WHERE purchase_id = ?').all(purchaseId) as Array<Record<string, unknown>>;
+        if (items.length !== body.itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
+        const submitted = new Map<number, number>();
+        for (const entry of body.itemCosts) {
+          if (!Number.isInteger(entry.itemId) || !Number.isFinite(entry.unitCostPaisas) || entry.unitCostPaisas < 0) {
+            throw new Error('Every purchase price must be a valid non-negative amount.');
+          }
+          submitted.set(entry.itemId, Math.round(entry.unitCostPaisas));
+        }
+        if (submitted.size !== items.length || items.some((item) => !submitted.has(Number(item.id)))) {
+          throw new Error('The submitted prices do not match this purchase bill.');
+        }
+
+        let subtotalPaisas = 0;
+        for (const item of items) {
+          const itemId = Number(item.id);
+          const newUnitCost = submitted.get(itemId)!;
+          const batchId = item.batch_id == null ? null : Number(item.batch_id);
+          if (!batchId) throw new Error('This purchase line has no linked stock batch and cannot be safely edited.');
+          const batch = tx.prepare('SELECT id, medicine_id, qty_base FROM medicine_batches WHERE id = ?').get(batchId) as
+            | { id: number; medicine_id: number; qty_base: number }
+            | undefined;
+          if (!batch) throw new Error('The linked stock batch no longer exists.');
+          const linkedCount = Number((tx.prepare('SELECT COUNT(*) AS n FROM purchase_items WHERE batch_id = ?').get(batchId) as { n: number }).n);
+          if (linkedCount > 1) {
+            throw new Error(`Batch ${String(item.batch_number)} is shared by multiple purchase bills. Editing its cost could change another bill, so this batch needs a separate stock correction.`);
+          }
+          const otherMovements = Number((tx.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE batch_id = ? AND movement_type <> 'PURCHASE'").get(batchId) as { n: number }).n);
+          if (otherMovements > 0) {
+            throw new Error(`Batch ${String(item.batch_number)} already has sales, returns, or stock adjustments. For safety, its purchase price cannot be edited after stock activity.`);
+          }
+          const qtyBase = Number(item.qty_base);
+          if (qtyBase <= 0) throw new Error('Invalid stock quantity on this purchase line.');
+          const lineTotal = Math.round(Number(item.qty) * newUnitCost) - Number(item.discount_paisas) + Number(item.tax_paisas);
+          if (lineTotal < 0) throw new Error('The updated line total cannot be negative.');
+          const costPerBaseX100 = Math.round((lineTotal * 100) / qtyBase);
+          tx.prepare('UPDATE purchase_items SET unit_cost_paisas = ?, line_total_paisas = ? WHERE id = ?').run(newUnitCost, lineTotal, itemId);
+          tx.prepare('UPDATE medicine_batches SET purchase_cost_paisas = ?, cost_per_base_x100 = ? WHERE id = ?').run(newUnitCost, costPerBaseX100, batchId);
+          subtotalPaisas += lineTotal;
+        }
+        const totalPaisas = Math.max(0, subtotalPaisas - purchase.discount_paisas + purchase.tax_paisas);
+        if (totalPaisas < purchase.paid_paisas) {
+          throw new Error('The corrected bill total is below the amount already paid. Record or correct the supplier payment first.');
+        }
+        tx.prepare('UPDATE purchases SET subtotal_paisas = ?, total_paisas = ? WHERE id = ?').run(subtotalPaisas, totalPaisas, purchaseId);
+        tx.prepare("UPDATE supplier_transactions SET credit_paisas = ? WHERE tx_ref = ? AND tx_type = 'PURCHASE_CREDIT'").run(totalPaisas, `SUP-PUR-${purchase.purchase_no}`);
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'EDIT_PURCHASE_PRICES', 'purchase', purchase.purchase_no,
+          `Updated item purchase prices. New total Rs. ${(totalPaisas / 100).toFixed(2)}`);
+        return { purchaseNo: purchase.purchase_no, totalPaisas, outstandingPaisas: totalPaisas - purchase.paid_paisas };
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   router.get('/purchase-returns', (_req: AuthedRequest, res: Response) => {
     const db = getDb();
     const rows = db
