@@ -1,4 +1,4 @@
-name: Windows desktop build
+name: Al-Dawa Medicos Windows desktop build
 
 on:
   push:
