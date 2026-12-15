@@ -734,7 +734,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                         <td className="px-3 py-2">
                           <div className="font-semibold text-[#172B4D]">{line.medicine.name}</div>
                           <div className="text-[10px] text-[#64748B] font-mono">
-                            {line.qty * getUnitFactor(line.medicine, line.unit)} tabs total
+                            {line.qty * getUnitFactor(line.medicine, line.unit)} {line.medicine.baseUnitName || 'units'} total
                           </div>
                         </td>
                         <td className="px-2 py-2">
