@@ -1055,16 +1055,26 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                 <div>
                   <label className="block font-semibold text-[#172B4D] mb-1">Strip / Box Price (PKR)</label>
                   <div className="grid grid-cols-2 gap-2">
-                    <input
+                    {medForm.unit2Enabled && <input
                       type="number"
                       step="0.01"
                       placeholder={medForm.unit2Name || 'Unit 2'}
                       value={medForm.stripPrice}
                       required={medForm.unit2Enabled}
-                      onChange={(e) => { setAutoUnitPrices(false); setMedForm({ ...medForm, stripPrice: e.target.value }); }}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        const price = Number(value);
+                        const factor = Math.max(1, Number(medForm.unit2Factor) || 1);
+                        if (!medForm.unit3Enabled && autoUnitPrices && value.trim() !== '' && Number.isFinite(price)) {
+                          setMedForm({ ...medForm, stripPrice: value, tabletPrice: (price / factor).toFixed(2) });
+                        } else {
+                          setAutoUnitPrices(false);
+                          setMedForm({ ...medForm, stripPrice: value });
+                        }
+                      }}
                       className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                    />
-                    <input
+                    />}
+                    {medForm.unit3Enabled && <input
                       type="number"
                       step="0.01"
                       placeholder={medForm.unit3Name || 'Unit 3'}
@@ -1080,7 +1090,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                             ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) } : {}) }));
                       }}
                       className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                    />
+                    />}
                   </div>
                 </div>
               </div>
