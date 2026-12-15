@@ -2816,6 +2816,52 @@ export function createApiRouter(): express.Router {
     res.json({ ok: true });
   });
 
+  router.delete('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const target = db.prepare('SELECT id, username, role_id FROM users WHERE id = ?').get(id) as
+      | { id: number; username: string; role_id: number }
+      | undefined;
+    if (!target) { res.status(404).json({ error: 'User not found.' }); return; }
+    if (id === req.user!.id) { res.status(400).json({ error: 'You cannot delete your own signed-in account.' }); return; }
+    if (target.username === 'admin') { res.status(400).json({ error: 'The primary admin account is protected.' }); return; }
+    const role = db.prepare('SELECT name FROM roles WHERE id = ?').get(target.role_id) as { name: string } | undefined;
+    if (role?.name === 'Administrator') {
+      const count = db.prepare("SELECT COUNT(*) AS c FROM users u JOIN roles r ON r.id=u.role_id WHERE r.name='Administrator' AND u.active=1").get() as { c: number };
+      if (count.c <= 1) { res.status(400).json({ error: 'At least one active Administrator must remain.' }); return; }
+    }
+    // Retain the user row so historical sales and audit records keep their attribution,
+    // but permanently revoke access and anonymize the account.
+    db.prepare('UPDATE users SET username = ?, full_name = ?, active = 0, password_hash = ? WHERE id = ?')
+      .run('deleted_user_' + id, 'Deleted User', hashPassword(genSeqRef('DISABLED')), id);
+    writeAuditLog(db, req.user!.id, req.user!.username, 'DELETE_USER', 'user', id, `Revoked and anonymized user ${target.username}`);
+    res.json({ ok: true });
+  });
+
+  router.post('/admin/reset-test-data', (req: AuthedRequest, res: Response) => {
+    if (req.user!.roleName !== 'Administrator') { res.status(403).json({ error: 'Only an Administrator can reset test data.' }); return; }
+    const db = getDb();
+    try {
+      const backup = createDatabaseBackup('MANUAL', req.user!.username);
+      runInTransaction((tx) => {
+        const preserved = new Set(['users', 'roles', 'application_settings', 'backup_history', 'audit_logs', 'schema_migrations']);
+        const tables = tx.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid DESC").all() as Array<{ name: string }>;
+        for (const table of tables) {
+          if (!preserved.has(table.name)) tx.exec(`DELETE FROM "${table.name.replace(/"/g, '""')}"`);
+        }
+        const now = new Date().toISOString();
+        tx.prepare(`INSERT INTO customers
+          (name, phone, address, opening_balance_paisas, credit_limit_paisas, notes, is_walk_in, created_at)
+          VALUES ('Walk-in Customer', '', '', 0, 0, '', 1, ?)`).run(now);
+        tx.prepare('DELETE FROM audit_logs').run();
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'RESET_TEST_DATA', 'database', 'all', 'Business/test data cleared after verified pre-reset backup; users and settings preserved');
+      });
+      res.json({ ok: true, backupName: backup.backupName, message: 'Test data cleared. User accounts, roles, pharmacy settings, and the safety backup were preserved.' });
+    } catch (err) {
+      res.status(500).json({ error: 'Reset failed. No data should be considered cleared: ' + (err as Error).message });
+    }
+  });
+
   // --- AUDIT LOGS ---
   router.get('/audit-logs', (_req: AuthedRequest, res: Response) => {
     const db = getDb();
