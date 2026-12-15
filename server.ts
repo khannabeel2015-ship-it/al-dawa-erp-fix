@@ -38,8 +38,12 @@ async function startServer() {
   }
 
   const PORT = Number(process.env.PORT || 3000);
-  app.listen(PORT, '127.0.0.1', () => {
+  const httpServer = app.listen(PORT, '127.0.0.1', () => {
     console.log(`Al-Dawa Medicos POS & ERP server listening on port ${PORT}`);
+  });
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    console.error(`Local service could not listen on 127.0.0.1:${PORT}:`, err);
+    process.exit(1);
   });
 }
 
