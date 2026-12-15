@@ -98,6 +98,12 @@ export function formatMedicineStock(med: Medicine): string {
   return parts.join(' · ');
 }
 
+export function getLargestUnitFactor(med: Pick<Medicine, 'boxToStrip' | 'stripToTablet'> & Partial<Pick<Medicine, 'unit2Enabled' | 'unit3Enabled' | 'unit2Factor' | 'unit3Factor'>>): number {
+  if (med.unit3Enabled !== false) return Math.max(1, Number(med.unit2Factor ?? med.stripToTablet) || 1) * Math.max(1, Number(med.unit3Factor ?? med.boxToStrip) || 1);
+  if (med.unit2Enabled !== false) return Math.max(1, Number(med.unit2Factor ?? med.stripToTablet) || 1);
+  return 1;
+}
+
 export function getUnitPricePaisas(med: Medicine, unit: SellingUnit): number {
   if (unit === 'BOX') return med.boxPricePaisas;
   if (unit === 'STRIP') return med.stripPricePaisas;
