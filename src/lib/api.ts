@@ -68,7 +68,7 @@ export function getUnitLabel(med: Medicine | null | undefined, unit: SellingUnit
   return med?.baseUnitName || 'Tablet';
 }
 
-export function getEnabledUnits(med: Medicine | undefined): SellingUnit[] {
+export function getEnabledUnits(med: Medicine | null | undefined): SellingUnit[] {
   if (!med) return ['TABLET', 'STRIP', 'BOX'];
   return [
     'TABLET',
