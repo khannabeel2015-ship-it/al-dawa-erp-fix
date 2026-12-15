@@ -54,13 +54,18 @@ function waitForServer(timeoutMs) {
 }
 
 function startLocalService() {
-  const serverFile = path.join(`${APP_ROOT}.unpacked`, 'win7-dist', 'server.cjs');
-  log(`Starting local service: ${serverFile}`);
+  const runtimeDir = path.join(`${APP_ROOT}.unpacked`, 'win7-dist');
+  const serverFile = path.join(runtimeDir, 'server.cjs');
+  const nodeExe = path.join(runtimeDir, 'node.exe');
+  log(`Starting local service with standalone Node runtime: ${nodeExe}`);
+  log(`Server file: ${serverFile}`);
+  if (!fs.existsSync(nodeExe) || !fs.existsSync(serverFile)) {
+    throw new Error('The bundled Windows 7 runtime or local server is missing. Please reinstall the complete application package.');
+  }
   log(`App root: ${APP_ROOT}`);
   const dataDir = path.join(app.getPath('userData'), 'data');
   const backupDir = path.join(app.getPath('userData'), 'backups');
   const env = Object.assign({}, process.env, {
-    ELECTRON_RUN_AS_NODE: '1',
     NODE_ENV: 'production',
     PORT: String(PORT),
     ALDAWA_APP_ROOT: APP_ROOT,
@@ -68,8 +73,8 @@ function startLocalService() {
     ALDAWA_BACKUP_DIR: backupDir,
     ALDAWA_SQLITE_DRIVER: 'sqljs'
   });
-  serverProcess = spawn(process.execPath, [serverFile], {
-    cwd: path.dirname(process.execPath),
+  serverProcess = spawn(nodeExe, [serverFile], {
+    cwd: runtimeDir,
     env,
     windowsHide: true,
     stdio: ['ignore', fs.openSync(LOG_FILE, 'a'), fs.openSync(LOG_FILE, 'a')]
