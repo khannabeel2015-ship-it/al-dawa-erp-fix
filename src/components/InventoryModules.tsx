@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Download, Plus, Search, Upload, Edit2, Trash2, ChevronDown } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr, formatThreeUnitStock, formatMedicineStock, toPaisas } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, formatMedicineStock, toPaisas } from '../lib/api';
 import type {
   AppSettings,
   Manufacturer,
