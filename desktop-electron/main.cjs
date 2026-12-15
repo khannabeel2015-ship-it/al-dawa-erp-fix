@@ -125,7 +125,7 @@ if (hasSingleInstanceLock) {
       // A previous app crash can leave its child server running. Reuse it
       // instead of launching a second process on the same port.
       try {
-        await waitForServer(1200);
+        await waitForServer(5000);
         usingExistingService = true;
         log('An existing local service is healthy; reusing it.');
       } catch (_) {
