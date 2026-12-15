@@ -8,6 +8,7 @@ import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.stage.Stage;
+import javafx.stage.FileChooser;
 import java.io.*;
 import java.sql.*;
 import java.text.SimpleDateFormat;
@@ -141,12 +142,44 @@ public class DesktopApp extends Application {
         TextField[] f={new TextField(),new TextField(),new TextField("0"),new TextField("0"),new TextField("0"),new TextField("10"),new TextField("10"),new TextField("0"),new TextField()};
         String[] labels={"Medicine name","Barcode","Tablet price","Strip price","Box price","Tablets per strip","Strips per box","Opening stock (tablets)","Expiry (YYYY-MM-DD)"};
         GridPane g=grid();for(int i=0;i<f.length;i++){g.add(new Label(labels[i]),(i%3)*2,(i/3));g.add(f[i],(i%3)*2+1,(i/3));}
-        Button save=primary("SAVE MEDICINE");Label msg=new Label();
+        Button save=primary("SAVE MEDICINE");Button export= new Button("EXPORT CSV");Button imp=new Button("IMPORT CSV");Label msg=new Label();
+        export.setOnAction(e->exportMedicines());imp.setOnAction(e->importMedicines());
         save.setOnAction(e->{try(PreparedStatement p=db.prepareStatement("INSERT INTO medicines(name,barcode,tablet_price,strip_price,box_price,tablets_per_strip,strips_per_box,stock_tablets,expiry) VALUES(?,?,?,?,?,?,?,?,?)")){
             if(f[0].getText().trim().isEmpty())throw new Exception("Medicine name is required");
             p.setString(1,f[0].getText().trim());p.setString(2,f[1].getText());p.setDouble(3,num(f[2]));p.setDouble(4,num(f[3]));p.setDouble(5,num(f[4]));p.setInt(6,(int)num(f[5]));p.setInt(7,(int)num(f[6]));p.setInt(8,(int)num(f[7]));p.setString(9,f[8].getText());p.executeUpdate();msg.setText("Saved successfully");for(TextField x:f)x.clear();
         }catch(Exception ex){msg.setText("Save failed: "+ex.getMessage());}});
-        content.getChildren().addAll(new Label("Enter stock in base units (tablets). Strip and box quantities convert automatically in POS."),g,save,msg,table("SELECT id,name,barcode,tablet_price,strip_price,box_price,stock_tablets,expiry FROM medicines ORDER BY name",new String[]{"ID","Medicine","Barcode","Tablet Rs","Strip Rs","Box Rs","Stock (tabs)","Expiry"}));
+        content.getChildren().addAll(new Label("Enter stock in base units (tablets). Strip and box quantities convert automatically in POS."),g,new HBox(8,save,imp,export),msg,table("SELECT id,name,barcode,tablet_price,strip_price,box_price,stock_tablets,expiry FROM medicines ORDER BY name",new String[]{"ID","Medicine","Barcode","Tablet Rs","Strip Rs","Box Rs","Stock (tabs)","Expiry"}));
+    }
+
+
+    private String csvValue(String s){return "\\""+(s==null?"":s.replace("\\"","\\"\\""))+"\\"";}
+    private java.util.List<String> parseCsv(String line){
+        java.util.List<String> out=new ArrayList<String>();StringBuilder b=new StringBuilder();boolean quoted=false;
+        for(int i=0;i<line.length();i++){char ch=line.charAt(i);if(ch=='"'){if(quoted&&i+1<line.length()&&line.charAt(i+1)=='"'){b.append('"');i++;}else quoted=!quoted;}else if(ch==','&&!quoted){out.add(b.toString());b.setLength(0);}else b.append(ch);}
+        out.add(b.toString());return out;
+    }
+    private void exportMedicines(){
+        FileChooser fc=new FileChooser();fc.setTitle("Export medicines");fc.setInitialFileName("Al-Dawa-Medicines.csv");fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV files","*.csv"));File file=fc.showSaveDialog(stage);if(file==null)return;
+        try(BufferedWriter w=new BufferedWriter(new FileWriter(file))){
+            w.write("name,barcode,category,company,tablet_price,strip_price,box_price,tablets_per_strip,strips_per_box,stock_tablets,reorder_level,expiry");w.newLine();
+            try(Statement s=db.createStatement();ResultSet r=s.executeQuery("SELECT name,barcode,category,company,tablet_price,strip_price,box_price,tablets_per_strip,strips_per_box,stock_tablets,reorder_level,expiry FROM medicines ORDER BY name")){
+                while(r.next()){for(int i=1;i<=12;i++){if(i>1)w.write(",");w.write(csvValue(r.getString(i)));}w.newLine();}
+            }
+            alert("Export complete","Medicine list exported to "+file.getAbsolutePath());
+        }catch(Exception ex){alert("Export failed",ex.getMessage());}
+    }
+    private void importMedicines(){
+        FileChooser fc=new FileChooser();fc.setTitle("Import medicines CSV");fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV files","*.csv"));File file=fc.showOpenDialog(stage);if(file==null)return;
+        int count=0;
+        String sql="INSERT INTO medicines(name,barcode,category,company,tablet_price,strip_price,box_price,tablets_per_strip,strips_per_box,stock_tablets,reorder_level,expiry) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET barcode=excluded.barcode,category=excluded.category,company=excluded.company,tablet_price=excluded.tablet_price,strip_price=excluded.strip_price,box_price=excluded.box_price,tablets_per_strip=excluded.tablets_per_strip,strips_per_box=excluded.strips_per_box,stock_tablets=excluded.stock_tablets,reorder_level=excluded.reorder_level,expiry=excluded.expiry";
+        try(BufferedReader reader=new BufferedReader(new FileReader(file))){
+            String line=reader.readLine();if(line==null)throw new Exception("CSV file is empty.");
+            db.setAutoCommit(false);
+            while((line=reader.readLine())!=null){if(line.trim().isEmpty())continue;java.util.List<String> a=parseCsv(line);if(a.size()!=12)throw new Exception("Invalid CSV row "+(count+2)+": expected 12 columns.");
+                try(PreparedStatement p=db.prepareStatement(sql)){p.setString(1,a.get(0));p.setString(2,a.get(1));p.setString(3,a.get(2));p.setString(4,a.get(3));for(int i=4;i<=10;i++)p.setDouble(i+1,Double.parseDouble(a.get(i).trim()));p.setString(12,a.get(11));p.executeUpdate();}count++;
+            }
+            db.commit();db.setAutoCommit(true);backupQuiet();alert("Import complete",count+" medicine rows imported or updated.");
+        }catch(Exception ex){try{db.rollback();db.setAutoCommit(true);}catch(Exception ignored){}alert("Import failed",ex.getMessage());}
     }
 
     private void pos(){
