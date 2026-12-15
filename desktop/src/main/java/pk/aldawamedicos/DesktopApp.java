@@ -1,199 +1,277 @@
 package pk.aldawamedicos;
 
 import javafx.application.Application;
-import javafx.application.Platform;
-import javafx.geometry.Insets;
-import javafx.geometry.Pos;
+import javafx.geometry.*;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.stage.Stage;
-
-import java.io.File;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.Statement;
+import java.io.*;
+import java.sql.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
 
 /**
- * Native JavaFX desktop shell. No browser and no local HTTP server.
- * Designed to compile against Java 8 / JavaFX 8 for Windows 7 SP1.
+ * Al-Dawa Medicos offline desktop ERP.
+ * Java 8 / JavaFX 8. Data is stored in a local SQLite database.
  */
 public class DesktopApp extends Application {
-    private static final String APP_NAME = "AL-DAWA MEDICOS";
-    private Stage stage;
-    private BorderPane root;
-    private Label pageTitle;
     private Connection db;
-
-    @Override public void start(Stage primaryStage) {
-        stage = primaryStage;
-        try {
-            openDatabase();
-            showLogin();
-        } catch (Exception ex) {
-            error("Database startup failed", ex.getMessage());
-        }
+    private Stage stage;
+    private BorderPane shell;
+    private VBox content;
+    private String username="admin", role="Administrator";
+    private final Map<String,TextField> fields=new LinkedHashMap<String,TextField>();
+    private final List<CartLine> cart=new ArrayList<CartLine>();
+    private Label status=new Label("Ready • Offline database");
+    private static final String[] NAV={"Dashboard","Point of Sale","Medicines & Stock","Customers","Suppliers","Purchases","Sales & Returns","Expenses","Cashbook","Reports","Users & Settings","Backup / Restore"};
+    private static class CartLine {
+        int id, qty, baseQty; String name, unit; double price;
+        CartLine(int i,String n,int q,String u,double p,int b){id=i;name=n;qty=q;unit=u;price=p;baseQty=b;}
+        double total(){return qty*price;}
     }
 
-    private void openDatabase() throws Exception {
+    public void start(Stage s) {
+        stage=s;
+        try { database(); login(); }
+        catch(Exception e){ alert("Startup error",e.toString()); }
+    }
+
+    private void database() throws Exception {
         Class.forName("org.sqlite.JDBC");
-        File base = new File(System.getenv("APPDATA"), "AlDawaMedicos");
-        if (!base.exists() && !base.mkdirs()) throw new Exception("Cannot create " + base);
-        File file = new File(base, "al_dawa_medicos_desktop.db");
-        db = DriverManager.getConnection("jdbc:sqlite:" + file.getAbsolutePath());
-        try (Statement s = db.createStatement()) {
-            s.execute("PRAGMA foreign_keys=ON");
-            s.execute("CREATE TABLE IF NOT EXISTS desktop_users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL)");
-            s.execute("INSERT OR IGNORE INTO desktop_users(username,password,role) VALUES('admin','admin123','Administrator')");
-            s.execute("INSERT OR IGNORE INTO desktop_users(username,password,role) VALUES('cashier','cashier123','Cashier')");
-            s.execute("CREATE TABLE IF NOT EXISTS desktop_medicines (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, barcode TEXT DEFAULT '', tablet_price REAL DEFAULT 0, strip_price REAL DEFAULT 0, box_price REAL DEFAULT 0, strip_to_tablet INTEGER DEFAULT 10, box_to_strip INTEGER DEFAULT 10, stock_tablets INTEGER DEFAULT 0)");
+        File dir=new File(System.getenv("APPDATA"),"AlDawaMedicos");
+        if(!dir.exists()&&!dir.mkdirs()) throw new IOException("Cannot create "+dir);
+        db=DriverManager.getConnection("jdbc:sqlite:"+new File(dir,"al_dawa_medicos.db").getAbsolutePath());
+        try(Statement q=db.createStatement()){
+            q.execute("PRAGMA foreign_keys=ON");
+            q.execute("PRAGMA journal_mode=WAL");
+            q.execute("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,username TEXT UNIQUE,password TEXT,role TEXT)");
+            q.execute("INSERT OR IGNORE INTO users VALUES(1,'admin','admin123','Administrator')");
+            q.execute("INSERT OR IGNORE INTO users VALUES(2,'cashier','cashier123','Cashier')");
+            q.execute("CREATE TABLE IF NOT EXISTS medicines(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE,barcode TEXT DEFAULT '',category TEXT DEFAULT '',company TEXT DEFAULT '',tablet_price REAL DEFAULT 0,strip_price REAL DEFAULT 0,box_price REAL DEFAULT 0,tablets_per_strip INTEGER DEFAULT 10,strips_per_box INTEGER DEFAULT 10,stock_tablets INTEGER DEFAULT 0,reorder_level INTEGER DEFAULT 0,expiry TEXT DEFAULT '')");
+            q.execute("CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,phone TEXT DEFAULT '',address TEXT DEFAULT '',balance REAL DEFAULT 0)");
+            q.execute("CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,phone TEXT DEFAULT '',address TEXT DEFAULT '',balance REAL DEFAULT 0)");
+            q.execute("CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY AUTOINCREMENT,invoice TEXT UNIQUE,date TEXT,total REAL,discount REAL,paid REAL,change_due REAL,customer_id INTEGER,username TEXT)");
+            q.execute("CREATE TABLE IF NOT EXISTS sale_items(id INTEGER PRIMARY KEY AUTOINCREMENT,sale_id INTEGER,medicine_id INTEGER,name TEXT,unit TEXT,qty INTEGER,base_qty INTEGER,price REAL,total REAL)");
+            q.execute("CREATE TABLE IF NOT EXISTS purchases(id INTEGER PRIMARY KEY AUTOINCREMENT,ref TEXT,date TEXT,supplier_id INTEGER,total REAL,paid REAL)");
+            q.execute("CREATE TABLE IF NOT EXISTS purchase_items(id INTEGER PRIMARY KEY AUTOINCREMENT,purchase_id INTEGER,medicine_id INTEGER,qty_tablets INTEGER,cost REAL)");
+            q.execute("CREATE TABLE IF NOT EXISTS expenses(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,category TEXT,description TEXT,amount REAL)");
+            q.execute("CREATE TABLE IF NOT EXISTS cashbook(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,description TEXT,kind TEXT,amount REAL)");
+            q.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)");
+            q.execute("INSERT OR IGNORE INTO settings VALUES('shop_address','Aqsa Masjid, Main Mominabad Road, Karachi')");
+            q.execute("INSERT OR IGNORE INTO settings VALUES('max_discount','10')");
+            q.execute("INSERT OR IGNORE INTO settings VALUES('backup_dir','')");
         }
     }
 
-    private void showLogin() {
-        VBox card = new VBox(14);
-        card.setAlignment(Pos.CENTER);
-        card.setPadding(new Insets(34));
-        card.setMaxWidth(390);
-        card.setStyle("-fx-background-color:white;-fx-background-radius:14;-fx-effect:dropshadow(gaussian,rgba(20,40,60,.13),24,0,0,5);");
-        Label brand = new Label(APP_NAME);
-        brand.setFont(Font.font("Arial", 25)); brand.setTextFill(Color.web("#123b36"));
-        Label subtitle = new Label("PHARMACY MANAGEMENT SYSTEM");
-        subtitle.setStyle("-fx-text-fill:#71817e;-fx-font-size:11px;-fx-font-weight:bold;");
-        TextField user = new TextField("admin"); user.setPromptText("Username"); user.setPrefHeight(42);
-        PasswordField pass = new PasswordField(); pass.setPromptText("Password"); pass.setText("admin123"); pass.setPrefHeight(42);
-        Label message = new Label("Offline desktop edition");
-        Button login = new Button("SIGN IN");
-        login.setMaxWidth(Double.MAX_VALUE); login.setPrefHeight(44);
-        login.setStyle("-fx-background-color:#147d68;-fx-text-fill:white;-fx-font-weight:bold;-fx-background-radius:7;");
-        Runnable authenticate = () -> {
-            try (java.sql.PreparedStatement p = db.prepareStatement("SELECT role FROM desktop_users WHERE username=? AND password=?")) {
-                p.setString(1,user.getText().trim()); p.setString(2,pass.getText());
-                try (java.sql.ResultSet rs = p.executeQuery()) {
-                    if (rs.next()) showMain(user.getText().trim(), rs.getString(1));
-                    else message.setText("Incorrect username or password");
-                }
-            } catch (Exception ex) { message.setText(ex.getMessage()); }
-        };
-        login.setOnAction(e -> authenticate.run());
-        pass.setOnAction(e -> authenticate.run());
-        card.getChildren().addAll(brand,subtitle,user,pass,login,message);
-        StackPane wrap = new StackPane(card);
-        wrap.setPadding(new Insets(24));
-        wrap.setStyle("-fx-background-color:#eef3f2;");
-        stage.setTitle(APP_NAME + " — Sign in");
-        stage.setMinWidth(900); stage.setMinHeight(620);
-        stage.setScene(new Scene(wrap, 1280, 800));
-        stage.show();
-        user.requestFocus();
+    private void login(){
+        VBox box=new VBox(13); box.setAlignment(Pos.CENTER); box.setPadding(new Insets(34)); box.setMaxWidth(400);
+        box.setStyle("-fx-background-color:white;-fx-background-radius:12;-fx-effect:dropshadow(gaussian,rgba(0,0,0,.14),20,0,0,4);");
+        Label brand=new Label("AL-DAWA MEDICOS"); brand.setFont(Font.font("Arial",26)); brand.setTextFill(Color.web("#123b36"));
+        Label sub=new Label("OFFLINE PHARMACY ERP");
+        TextField u=new TextField("admin"); u.setPromptText("Username");
+        PasswordField p=new PasswordField(); p.setText("admin123"); p.setPromptText("Password");
+        Label msg=new Label("Default: admin / admin123 • Change it after sign-in");
+        Button go=primary("SIGN IN");
+        Runnable auth=()->{try(PreparedStatement st=db.prepareStatement("SELECT role FROM users WHERE username=? AND password=?")){
+            st.setString(1,u.getText().trim());st.setString(2,p.getText());
+            try(ResultSet rs=st.executeQuery()){if(rs.next()){username=u.getText().trim();role=rs.getString(1); main();}else msg.setText("Invalid login details");}
+        }catch(Exception ex){msg.setText(ex.getMessage());}};
+        go.setOnAction(e->auth.run()); p.setOnAction(e->auth.run());
+        box.getChildren().addAll(brand,sub,u,p,go,msg);
+        StackPane root=new StackPane(box);root.setPadding(new Insets(20));root.setStyle("-fx-background-color:#edf3f1;");
+        stage.setTitle("Al-Dawa Medicos");stage.setScene(new Scene(root,1280,800));stage.show();u.requestFocus();
     }
 
-    private void showMain(String username, String role) {
-        root = new BorderPane();
-        root.setStyle("-fx-background-color:#f3f6f5;");
-        VBox sidebar = new VBox(7);
-        sidebar.setPadding(new Insets(22,14,18,14));
-        sidebar.setPrefWidth(220);
-        sidebar.setStyle("-fx-background-color:#123b36;");
-        Label logo = new Label("AL-DAWA\nMEDICOS");
-        logo.setTextFill(Color.WHITE); logo.setFont(Font.font("Arial",22)); logo.setPadding(new Insets(4,8,20,8));
-        sidebar.getChildren().add(logo);
-        String[] pages = {"Dashboard","Point of Sale","Medicines & Stock","Purchases","Customers","Suppliers","Sales & Returns","Accounts & Cash","Reports","Settings"};
-        for (String page : pages) {
-            Button b = new Button(page);
-            b.setMaxWidth(Double.MAX_VALUE); b.setAlignment(Pos.CENTER_LEFT);
-            b.setPrefHeight(42);
-            b.setStyle("-fx-background-color:transparent;-fx-text-fill:#e8f2ef;-fx-font-size:14px;-fx-padding:0 12 0 12;");
-            b.setOnAction(e -> showPage(page));
-            b.setOnKeyPressed(e -> { if (e.getCode().toString().equals("ENTER")) showPage(page); });
-            sidebar.getChildren().add(b);
-        }
-        Region spacer = new Region(); VBox.setVgrow(spacer,Priority.ALWAYS);
-        Label who = new Label(username + "  •  " + role); who.setTextFill(Color.web("#c5d9d4"));
-        Button logout = new Button("Sign out"); logout.setOnAction(e -> showLogin());
-        sidebar.getChildren().addAll(spacer,who,logout);
-        root.setLeft(sidebar);
-
-        VBox content = new VBox(18); content.setPadding(new Insets(26));
-        HBox top = new HBox(); top.setAlignment(Pos.CENTER_LEFT);
-        pageTitle = new Label("Dashboard"); pageTitle.setFont(Font.font("Arial",26)); pageTitle.setTextFill(Color.web("#173c36"));
-        Region push = new Region(); HBox.setHgrow(push,Priority.ALWAYS);
-        Label status = new Label("OFFLINE  •  LOCAL DATABASE"); status.setStyle("-fx-text-fill:#147d68;-fx-font-weight:bold;");
-        top.getChildren().addAll(pageTitle,push,status);
-        content.getChildren().addAll(top, new Separator());
-        root.setCenter(content);
-        showPage("Dashboard");
-        stage.setTitle(APP_NAME + " — Desktop ERP");
-        stage.setScene(new Scene(root,1280,800));
-        stage.setMinWidth(1100); stage.setMinHeight(700);
-        stage.show();
+    private void main(){
+        shell=new BorderPane();shell.setStyle("-fx-background-color:#f3f6f5;");
+        VBox side=new VBox(6);side.setPadding(new Insets(20,12,16,12));side.setPrefWidth(215);side.setStyle("-fx-background-color:#123b36;");
+        Label logo=new Label("AL-DAWA\nMEDICOS");logo.setTextFill(Color.WHITE);logo.setFont(Font.font("Arial",22));logo.setPadding(new Insets(5,8,20,8));side.getChildren().add(logo);
+        for(String n:NAV){Button b=new Button(n);b.setMaxWidth(Double.MAX_VALUE);b.setPrefHeight(39);b.setAlignment(Pos.CENTER_LEFT);b.setStyle("-fx-background-color:transparent;-fx-text-fill:white;-fx-font-size:13px;-fx-padding:0 10;");b.setOnAction(e->page(n));side.getChildren().add(b);}
+        Region grow=new Region();VBox.setVgrow(grow,Priority.ALWAYS);Label who=new Label(username+" • "+role);who.setTextFill(Color.LIGHTGRAY);
+        Button out=new Button("Sign out");out.setOnAction(e->login());side.getChildren().addAll(grow,who,out);
+        shell.setLeft(side);
+        content=new VBox(14);content.setPadding(new Insets(24));shell.setCenter(content);
+        stage.setTitle("Al-Dawa Medicos — Pharmacy ERP");stage.setScene(new Scene(shell,1280,800));stage.setMinWidth(1100);stage.setMinHeight(700);stage.show();
+        page("Dashboard");
     }
 
-    private void showPage(String page) {
-        if (root == null) return;
-        pageTitle.setText(page);
-        VBox body = new VBox(14); body.setPadding(new Insets(24,4,4,4));
-        if ("Dashboard".equals(page)) {
-            Label welcome = new Label("Welcome to Al-Dawa Medicos");
-            welcome.setFont(Font.font("Arial",22));
-            Label info = new Label("Native Windows desktop window • Works locally • No browser or web server");
-            info.setStyle("-fx-text-fill:#61736f;-fx-font-size:14px;");
-            HBox tiles = new HBox(14,
-                tile("POINT OF SALE","Ready for POS module"),
-                tile("MEDICINES","Local catalogue foundation"),
-                tile("DATABASE","SQLite • Offline"));
-            body.getChildren().addAll(welcome,info,tiles);
-        } else if ("Medicines & Stock".equals(page)) {
-            body.getChildren().add(medicinePanel());
-        } else if ("Point of Sale".equals(page)) {
-            body.getChildren().addAll(new Label("Point of Sale"), new Label("The POS transaction workflow is the next porting milestone."));
-        } else {
-            body.getChildren().addAll(new Label(page), new Label("This module is listed in the desktop navigation. Its full business workflow is not yet ported."));
-        }
-        VBox center = (VBox) root.getCenter();
-        center.getChildren().setAll(center.getChildren().get(0),center.getChildren().get(1),body);
+    private void page(String name){
+        content.getChildren().clear();
+        Label title=new Label(name);title.setFont(Font.font("Arial",25));title.setTextFill(Color.web("#173c36"));
+        HBox header=new HBox(title,new Region());HBox.setHgrow(header.getChildren().get(1),Priority.ALWAYS);
+        content.getChildren().addAll(header,new Separator());
+        if(name.equals("Dashboard")) dashboard();
+        else if(name.equals("Point of Sale")) pos();
+        else if(name.equals("Medicines & Stock")) medicines();
+        else if(name.equals("Customers")) simpleTable("customers",new String[]{"name","phone","address","balance"},new String[]{"Customer name","Phone","Address","Opening balance"});
+        else if(name.equals("Suppliers")) simpleTable("suppliers",new String[]{"name","phone","address","balance"},new String[]{"Supplier name","Phone","Address","Opening balance"});
+        else if(name.equals("Expenses")) expenses();
+        else if(name.equals("Cashbook")) cashbook();
+        else if(name.equals("Purchases")) purchases();
+        else if(name.equals("Sales & Returns")) sales();
+        else if(name.equals("Reports")) reports();
+        else if(name.equals("Users & Settings")) settings();
+        else if(name.equals("Backup / Restore")) backup();
     }
 
-    private VBox tile(String title,String value) {
-        VBox box = new VBox(10,new Label(title),new Label(value));
-        box.setPadding(new Insets(18)); box.setPrefWidth(290); box.setPrefHeight(110);
-        box.setStyle("-fx-background-color:white;-fx-background-radius:10;-fx-border-color:#e4ebe8;-fx-border-radius:10;");
-        box.getChildren().get(0).setStyle("-fx-text-fill:#71817e;-fx-font-size:11px;-fx-font-weight:bold;");
-        box.getChildren().get(1).setStyle("-fx-text-fill:#173c36;-fx-font-size:16px;");
-        return box;
+    private void dashboard(){
+        HBox cards=new HBox(12);
+        cards.getChildren().addAll(tile("TODAY'S SALES",scalar("SELECT COALESCE(SUM(total),0) FROM sales WHERE date=date('now','localtime')")),
+            tile("MEDICINE ITEMS",scalar("SELECT COUNT(*) FROM medicines")),tile("CUSTOMER RECEIVABLES",scalar("SELECT COALESCE(SUM(balance),0) FROM customers")),tile("SUPPLIER PAYABLES",scalar("SELECT COALESCE(SUM(balance),0) FROM suppliers")));
+        content.getChildren().addAll(new Label("Welcome back, "+username),cards,new Label("Quick access: use the left menu or keyboard Tab / Enter."),status);
+        Button sale=primary("NEW SALE  (F2)");sale.setOnAction(e->page("Point of Sale"));content.getChildren().add(sale);
+    }
+    private VBox tile(String t,String v){VBox b=new VBox(9,new Label(t),new Label(v));b.setPadding(new Insets(18));b.setPrefWidth(240);b.setStyle("-fx-background-color:white;-fx-background-radius:9;-fx-border-color:#e4ebe8;-fx-border-radius:9;");b.getChildren().get(0).setStyle("-fx-text-fill:#71817e;-fx-font-size:11px;-fx-font-weight:bold;");b.getChildren().get(1).setStyle("-fx-text-fill:#173c36;-fx-font-size:22px;-fx-font-weight:bold;");return b;}
+    private String scalar(String sql){try(Statement s=db.createStatement();ResultSet r=s.executeQuery(sql)){return r.next()?String.format(Locale.US,"Rs %.2f",r.getDouble(1)):"0";}catch(Exception e){return "—";}}
+
+    private void medicines(){
+        TextField[] f={new TextField(),new TextField(),new TextField("0"),new TextField("0"),new TextField("0"),new TextField("10"),new TextField("10"),new TextField("0"),new TextField()};
+        String[] labels={"Medicine name","Barcode","Tablet price","Strip price","Box price","Tablets per strip","Strips per box","Opening stock (tablets)","Expiry (YYYY-MM-DD)"};
+        GridPane g=grid();for(int i=0;i<f.length;i++){g.add(new Label(labels[i]),(i%3)*2,(i/3));g.add(f[i],(i%3)*2+1,(i/3));}
+        Button save=primary("SAVE MEDICINE");Label msg=new Label();
+        save.setOnAction(e->{try(PreparedStatement p=db.prepareStatement("INSERT INTO medicines(name,barcode,tablet_price,strip_price,box_price,tablets_per_strip,strips_per_box,stock_tablets,expiry) VALUES(?,?,?,?,?,?,?,?,?)")){
+            if(f[0].getText().trim().isEmpty())throw new Exception("Medicine name is required");
+            p.setString(1,f[0].getText().trim());p.setString(2,f[1].getText());p.setDouble(3,num(f[2]));p.setDouble(4,num(f[3]));p.setDouble(5,num(f[4]));p.setInt(6,(int)num(f[5]));p.setInt(7,(int)num(f[6]));p.setInt(8,(int)num(f[7]));p.setString(9,f[8].getText());p.executeUpdate();msg.setText("Saved successfully");for(TextField x:f)x.clear();
+        }catch(Exception ex){msg.setText("Save failed: "+ex.getMessage());}});
+        content.getChildren().addAll(new Label("Enter stock in base units (tablets). Strip and box quantities convert automatically in POS."),g,save,msg,table("SELECT id,name,barcode,tablet_price,strip_price,box_price,stock_tablets,expiry FROM medicines ORDER BY name",new String[]{"ID","Medicine","Barcode","Tablet Rs","Strip Rs","Box Rs","Stock (tabs)","Expiry"}));
     }
 
-    private VBox medicinePanel() {
-        VBox panel = new VBox(12);
-        Label note = new Label("Local medicine catalogue (desktop database)");
-        TextField name = new TextField(); name.setPromptText("Medicine name");
-        TextField barcode = new TextField(); barcode.setPromptText("Barcode (optional)");
-        TextField tablet = new TextField("0"); tablet.setPromptText("Tablet price");
-        TextField strip = new TextField("0"); strip.setPromptText("Strip price");
-        TextField box = new TextField("0"); box.setPromptText("Box price");
-        Button save = new Button("Save medicine");
-        Label result = new Label();
-        save.setOnAction(e -> {
-            try (java.sql.PreparedStatement p = db.prepareStatement("INSERT INTO desktop_medicines(name,barcode,tablet_price,strip_price,box_price) VALUES(?,?,?,?,?)")) {
-                if (name.getText().trim().isEmpty()) { result.setText("Enter a medicine name."); return; }
-                p.setString(1,name.getText().trim()); p.setString(2,barcode.getText().trim());
-                p.setDouble(3,Double.parseDouble(tablet.getText())); p.setDouble(4,Double.parseDouble(strip.getText())); p.setDouble(5,Double.parseDouble(box.getText()));
-                p.executeUpdate(); result.setText("Medicine saved.");
-                name.clear(); barcode.clear();
-            } catch (Exception ex) { result.setText("Could not save: " + ex.getMessage()); }
-        });
-        HBox prices = new HBox(10,tablet,strip,box);
-        panel.getChildren().addAll(note,name,barcode,prices,save,result);
-        return panel;
+    private void pos(){
+        HBox entry=new HBox(8);TextField search=new TextField();search.setPromptText("Medicine name or barcode");search.setPrefWidth(360);
+        ComboBox<String> unit=new ComboBox<String>();unit.getItems().addAll("Tablet","Strip","Box");unit.setValue("Tablet");
+        TextField qty=new TextField("1");qty.setPrefWidth(75);Button add=primary("ADD  (Enter)");
+        entry.getChildren().addAll(search,unit,new Label("Qty"),qty,add);
+        TableView<String[]> lines=new TableView<String[]>();lines.setPrefHeight(300);
+        String[] cols={"Medicine","Unit","Qty","Price","Total"};
+        for(int i=0;i<cols.length;i++){final int ix=i;TableColumn<String[],String> c=new TableColumn<String[],String>(cols[i]);c.setCellValueFactory(d->new javafx.beans.property.SimpleStringProperty(d.getValue()[ix]));c.setPrefWidth(i==0?300:120);lines.getColumns().add(c);}
+        Label total=new Label("Total: Rs 0.00");total.setFont(Font.font(22));TextField discount=new TextField("0");discount.setPrefWidth(90);TextField paid=new TextField("0");paid.setPrefWidth(110);
+        ComboBox<String> customer=new ComboBox<String>();customer.setEditable(true);customer.getItems().add("Walk-in");
+        try(Statement s=db.createStatement();ResultSet r=s.executeQuery("SELECT name FROM customers ORDER BY name")){while(r.next())customer.getItems().add(r.getString(1));}catch(Exception ignored){}
+        customer.setValue("Walk-in");
+        Button remove=new Button("Remove selected"),complete=primary("COMPLETE SALE"),print=new Button("COMPLETE & PRINT");
+        Runnable refresh=()->{lines.getItems().clear();double t=0;for(CartLine l:cart){lines.getItems().add(new String[]{l.name,l.unit,""+l.qty,String.format("%.2f",l.price),String.format("%.2f",l.total())});t+=l.total();}total.setText(String.format(Locale.US,"Total: Rs %.2f",t));};
+        Runnable addLine=()->{try{
+            int q=(int)Double.parseDouble(qty.getText());if(q<=0)throw new Exception("Quantity must be positive");
+            try(PreparedStatement p=db.prepareStatement("SELECT id,name,tablet_price,strip_price,box_price,tablets_per_strip,strips_per_box,stock_tablets FROM medicines WHERE name LIKE ? OR barcode=? ORDER BY name LIMIT 1")){
+                p.setString(1,"%"+search.getText().trim()+"%");p.setString(2,search.getText().trim());try(ResultSet r=p.executeQuery()){if(!r.next())throw new Exception("Medicine not found");
+                    String u=unit.getValue();int base=q;double price=r.getDouble("tablet_price");
+                    if(u.equals("Strip")){base=q*r.getInt("tablets_per_strip");price=r.getDouble("strip_price");}
+                    if(u.equals("Box")){base=q*r.getInt("tablets_per_strip")*r.getInt("strips_per_box");price=r.getDouble("box_price");}
+                    if(r.getInt("stock_tablets")<base)throw new Exception("Insufficient stock. Available tablets: "+r.getInt("stock_tablets"));
+                    cart.add(new CartLine(r.getInt("id"),r.getString("name"),q,u,price,base));refresh.run();search.clear();qty.setText("1");search.requestFocus();
+                }}
+        }catch(Exception ex){alert("Cannot add item",ex.getMessage());}};
+        add.setOnAction(e->addLine.run());search.setOnAction(e->addLine.run());qty.setOnAction(e->addLine.run());
+        remove.setOnAction(e->{int i=lines.getSelectionModel().getSelectedIndex();if(i>=0){cart.remove(i);refresh.run();}});
+        Runnable checkout=()->checkout(customer.getValue(),discount.getText(),paid.getText(),false);
+        complete.setOnAction(e->checkout.run());print.setOnAction(e->checkout(customer.getValue(),discount.getText(),paid.getText(),true));
+        HBox pay=new HBox(10,new Label("Customer"),customer,new Label("Discount Rs"),discount,new Label("Paid Rs"),paid,remove);
+        content.getChildren().addAll(entry,lines,pay,total,new HBox(10,complete,print));
+        stage.getScene().setOnKeyPressed(e->{if(e.getCode()==javafx.scene.input.KeyCode.F2)search.requestFocus();});
+        search.requestFocus();
     }
 
-    private void error(String title,String message) {
-        Alert a = new Alert(Alert.AlertType.ERROR); a.setTitle(title); a.setHeaderText(title); a.setContentText(message); a.showAndWait();
-        Platform.exit();
+    private void checkout(String customer,String discountText,String paidText,boolean doPrint){
+        if(cart.isEmpty()){alert("Empty cart","Add at least one medicine.");return;}
+        try{
+            double sub=0;for(CartLine l:cart)sub+=l.total();
+            double disc=Double.parseDouble(discountText);double max=setting("max_discount","10");
+            if(disc<0||disc>sub*Double.parseDouble(max)/100.0)throw new Exception("Discount exceeds maximum allowed ("+max+"%).");
+            double total=sub-disc, received=Double.parseDouble(paidText);if(received<0)throw new Exception("Invalid paid amount");
+            long cid=0;if(customer!=null&&!customer.equals("Walk-in")&&!customer.trim().isEmpty())try(PreparedStatement p=db.prepareStatement("SELECT id FROM customers WHERE name=?")){p.setString(1,customer);try(ResultSet r=p.executeQuery()){if(r.next())cid=r.getLong(1);}}
+            db.setAutoCommit(false);
+            String invoice="ADM-"+new SimpleDateFormat("yyyyMMdd-HHmmss").format(new java.util.Date());
+            try(PreparedStatement p=db.prepareStatement("INSERT INTO sales(invoice,date,total,discount,paid,change_due,customer_id,username) VALUES(?,date('now','localtime'),?,?,?,?,?,?)")){
+                p.setString(1,invoice);p.setDouble(2,total);p.setDouble(3,disc);p.setDouble(4,received);p.setDouble(5,Math.max(0,received-total));if(cid==0)p.setNull(6,Types.INTEGER);else p.setLong(6,cid);p.setString(7,username);p.executeUpdate();}
+            long sid;try(Statement s=db.createStatement();ResultSet r=s.executeQuery("SELECT last_insert_rowid()")){r.next();sid=r.getLong(1);}
+            for(CartLine l:cart){
+                try(PreparedStatement p=db.prepareStatement("UPDATE medicines SET stock_tablets=stock_tablets-? WHERE id=? AND stock_tablets>=?")){p.setInt(1,l.baseQty);p.setInt(2,l.id);p.setInt(3,l.baseQty);if(p.executeUpdate()!=1)throw new Exception("Stock changed for "+l.name);}
+                try(PreparedStatement p=db.prepareStatement("INSERT INTO sale_items(sale_id,medicine_id,name,unit,qty,base_qty,price,total) VALUES(?,?,?,?,?,?,?,?)")){p.setLong(1,sid);p.setInt(2,l.id);p.setString(3,l.name);p.setString(4,l.unit);p.setInt(5,l.qty);p.setInt(6,l.baseQty);p.setDouble(7,l.price);p.setDouble(8,l.total());p.executeUpdate();}
+            }
+            if(cid>0){try(PreparedStatement p=db.prepareStatement("UPDATE customers SET balance=balance+? WHERE id=?")){p.setDouble(1,Math.max(0,total-received));p.setLong(2,cid);p.executeUpdate();}}
+            db.commit();db.setAutoCommit(true);cart.clear();page("Point of Sale");backupQuiet();
+            if(doPrint)printReceipt(invoice,total,disc,received);
+            alert("Sale completed","Invoice "+invoice+"\nTotal Rs "+total+"\nChange Rs "+Math.max(0,received-total));
+        }catch(Exception ex){try{db.rollback();db.setAutoCommit(true);}catch(Exception ignored){}alert("Sale failed",ex.getMessage());}
     }
 
-    @Override public void stop() throws Exception { if (db != null && !db.isClosed()) db.close(); }
-    public static void main(String[] args) { launch(args); }
+    private void printReceipt(String invoice,double total,double disc,double paid){
+        String address=setting("shop_address","Aqsa Masjid, Main Mominabad Road, Karachi");
+        TextArea receipt=new TextArea("AL-DAWA MEDICOS\n"+address+"\nInvoice: "+invoice+"\n"+new java.util.Date()+"\n------------------------------\nSubtotal: Rs "+(total+disc)+"\nDiscount: Rs "+disc+"\nTOTAL: Rs "+total+"\nPaid: Rs "+paid+"\nChange: Rs "+Math.max(0,paid-total)+"\nThank you");
+        try{javafx.print.PrinterJob job=javafx.print.PrinterJob.createPrinterJob();if(job!=null&&job.showPrintDialog(stage)){receipt.setVisible(true);if(job.printPage(receipt))job.endJob();}}catch(Exception ex){alert("Print",ex.getMessage());}
+    }
+
+    private void simpleTable(String table,String[] cols,String[] labels){
+        TextField[] f=new TextField[cols.length];GridPane g=grid();
+        for(int i=0;i<cols.length;i++){f[i]=new TextField();f[i].setPromptText(labels[i]);g.add(f[i],i%2,(i/2));}
+        Button save=primary("SAVE");Label msg=new Label();
+        save.setOnAction(e->{try{StringBuilder sql=new StringBuilder("INSERT INTO "+table+"(");StringBuilder vals=new StringBuilder(" VALUES(");for(int i=0;i<cols.length;i++){if(i>0){sql.append(",");vals.append(",");}sql.append(cols[i]);vals.append("?");}sql.append(")").append(vals).append(")");try(PreparedStatement p=db.prepareStatement(sql.toString())){for(int i=0;i<f.length;i++){if(cols[i].equals("balance"))p.setDouble(i+1,num(f[i]));else p.setString(i+1,f[i].getText());}p.executeUpdate();msg.setText("Saved");for(TextField x:f)x.clear();}}catch(Exception ex){msg.setText(ex.getMessage());}});
+        content.getChildren().addAll(g,save,msg,table("SELECT * FROM "+table+" ORDER BY id DESC LIMIT 300",cols));
+    }
+
+    private void purchases(){
+        TextField med=new TextField();med.setPromptText("Medicine exact name");TextField qty=new TextField("1");qty.setPromptText("Quantity in tablets");TextField cost=new TextField("0");cost.setPromptText("Total cost");TextField supplier=new TextField();supplier.setPromptText("Supplier name");Button save=primary("RECORD PURCHASE");Label msg=new Label();
+        save.setOnAction(e->{try{int mid;try(PreparedStatement p=db.prepareStatement("SELECT id FROM medicines WHERE name=?")){p.setString(1,med.getText());try(ResultSet r=p.executeQuery()){if(!r.next())throw new Exception("Medicine not found");mid=r.getInt(1);}}
+            int q=Integer.parseInt(qty.getText());double c=Double.parseDouble(cost.getText());long sid=0;try(PreparedStatement p=db.prepareStatement("SELECT id FROM suppliers WHERE name=?")){p.setString(1,supplier.getText());try(ResultSet r=p.executeQuery()){if(r.next())sid=r.getLong(1);}}
+            db.setAutoCommit(false);try(PreparedStatement p=db.prepareStatement("INSERT INTO purchases(ref,date,supplier_id,total,paid) VALUES(?,date('now','localtime'),?,?,0)")){p.setString(1,"PUR-"+System.currentTimeMillis());if(sid==0)p.setNull(2,Types.INTEGER);else p.setLong(2,sid);p.setDouble(3,c);p.executeUpdate();}
+            long pid;try(Statement s=db.createStatement();ResultSet r=s.executeQuery("SELECT last_insert_rowid()")){r.next();pid=r.getLong(1);}
+            try(PreparedStatement p=db.prepareStatement("INSERT INTO purchase_items(purchase_id,medicine_id,qty_tablets,cost) VALUES(?,?,?,?)")){p.setLong(1,pid);p.setInt(2,mid);p.setInt(3,q);p.setDouble(4,c);p.executeUpdate();}
+            try(PreparedStatement p=db.prepareStatement("UPDATE medicines SET stock_tablets=stock_tablets+? WHERE id=?")){p.setInt(1,q);p.setInt(2,mid);p.executeUpdate();}
+            if(sid>0)try(PreparedStatement p=db.prepareStatement("UPDATE suppliers SET balance=balance+? WHERE id=?")){p.setDouble(1,c);p.setLong(2,sid);p.executeUpdate();}
+            db.commit();db.setAutoCommit(true);msg.setText("Purchase recorded and stock updated.");backupQuiet();
+        }catch(Exception ex){try{db.rollback();db.setAutoCommit(true);}catch(Exception ignored){}msg.setText(ex.getMessage());}});
+        content.getChildren().addAll(new Label("Enter purchased quantity in base tablets."),new HBox(8,med,qty,cost,supplier,save),msg,table("SELECT * FROM purchases ORDER BY id DESC LIMIT 200",new String[]{"id","ref","date","supplier_id","total","paid"}));
+    }
+
+    private void expenses(){
+        TextField cat=new TextField();cat.setPromptText("Category");TextField desc=new TextField();desc.setPromptText("Description");TextField amt=new TextField();amt.setPromptText("Amount Rs");Button add=primary("SAVE EXPENSE");Label msg=new Label();
+        add.setOnAction(e->{try(PreparedStatement p=db.prepareStatement("INSERT INTO expenses(date,category,description,amount) VALUES(date('now','localtime'),?,?,?)")){p.setString(1,cat.getText());p.setString(2,desc.getText());p.setDouble(3,Double.parseDouble(amt.getText()));p.executeUpdate();msg.setText("Expense saved");backupQuiet();}catch(Exception ex){msg.setText(ex.getMessage());}});
+        content.getChildren().addAll(new HBox(8,cat,desc,amt,add),msg,table("SELECT * FROM expenses ORDER BY id DESC LIMIT 300",new String[]{"id","date","category","description","amount"}));
+    }
+    private void cashbook(){
+        TextField desc=new TextField();desc.setPromptText("Description");TextField amount=new TextField();amount.setPromptText("Amount Rs");ComboBox<String> kind=new ComboBox<String>();kind.getItems().addAll("IN","OUT");kind.setValue("IN");Button save=primary("POST CASH ENTRY");Label msg=new Label();
+        save.setOnAction(e->{try(PreparedStatement p=db.prepareStatement("INSERT INTO cashbook(date,description,kind,amount) VALUES(date('now','localtime'),?,?,?)")){p.setString(1,desc.getText());p.setString(2,kind.getValue());p.setDouble(3,Double.parseDouble(amount.getText()));p.executeUpdate();msg.setText("Cash entry saved");}catch(Exception ex){msg.setText(ex.getMessage());}});
+        content.getChildren().addAll(new HBox(8,desc,kind,amount,save),msg,table("SELECT * FROM cashbook ORDER BY id DESC LIMIT 300",new String[]{"id","date","description","kind","amount"}));
+    }
+    private void sales(){content.getChildren().addAll(new Label("Sales history"),table("SELECT id,invoice,date,total,discount,paid,change_due,customer_id,username FROM sales ORDER BY id DESC LIMIT 500",new String[]{"ID","Invoice","Date","Total","Discount","Paid","Change","Customer","Cashier"}));}
+    private void reports(){content.getChildren().addAll(tile("TOTAL SALES",scalar("SELECT COALESCE(SUM(total),0) FROM sales")),tile("TOTAL PURCHASES",scalar("SELECT COALESCE(SUM(total),0) FROM purchases")),tile("TOTAL EXPENSES",scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")),tile("STOCK VALUE (COST NOT SET)",scalar("SELECT COUNT(*) FROM medicines WHERE stock_tablets<=reorder_level")),new Label("Low stock medicines"),table("SELECT id,name,stock_tablets,reorder_level,expiry FROM medicines WHERE stock_tablets<=reorder_level ORDER BY stock_tablets",new String[]{"ID","Medicine","Stock","Reorder","Expiry"}));}
+    private void settings(){
+        TextField disc=new TextField(setting("max_discount","10"));disc.setPromptText("Maximum discount %");TextField address=new TextField(setting("shop_address","Aqsa Masjid, Main Mominabad Road, Karachi"));address.setPromptText("Receipt address");
+        Button save=primary("SAVE SETTINGS");Label msg=new Label();save.setOnAction(e->{setSetting("max_discount",disc.getText());setSetting("shop_address",address.getText());msg.setText("Settings saved");});
+        content.getChildren().addAll(new Label("Default login is admin/admin123 and cashier/cashier123. Change passwords using the Users table only after secure password support is configured."),new HBox(8,new Label("Max discount %"),disc),new HBox(8,new Label("Receipt address"),address),save,msg,table("SELECT id,username,role FROM users",new String[]{"ID","Username","Role"}));
+    }
+    private void backup(){
+        TextField path=new TextField(setting("backup_dir",""));path.setPromptText("Backup folder (blank = default)");
+        Button save=primary("SAVE BACKUP FOLDER"),now=new Button("BACK UP NOW");Label msg=new Label();
+        save.setOnAction(e->{setSetting("backup_dir",path.getText());msg.setText("Backup folder saved");});
+        now.setOnAction(e->{try{backupNow();msg.setText("Backup created.");}catch(Exception ex){msg.setText(ex.getMessage());}});
+        content.getChildren().addAll(new Label("A backup is also attempted after sales and purchases."),path,new HBox(8,save,now),msg);
+    }
+
+    private void backupQuiet(){try{backupNow();}catch(Exception ignored){}}
+    private void backupNow() throws Exception{
+        String dest=setting("backup_dir","");File dir=dest.trim().isEmpty()?new File(System.getenv("APPDATA"),"AlDawaMedicos\\backups"):new File(dest);
+        if(!dir.exists()&&!dir.mkdirs())throw new IOException("Cannot create backup folder "+dir);
+        File out=new File(dir,"al_dawa_backup_"+new SimpleDateFormat("yyyyMMdd_HHmmss").format(new java.util.Date())+".db");
+        try(Statement s=db.createStatement()){s.execute("PRAGMA wal_checkpoint(FULL)");}
+        try(InputStream in=new FileInputStream(new File(System.getenv("APPDATA"),"AlDawaMedicos\\al_dawa_medicos.db"));OutputStream os=new FileOutputStream(out)){byte[] b=new byte[8192];int n;while((n=in.read(b))>0)os.write(b,0,n);}
+    }
+
+    private GridPane grid(){GridPane g=new GridPane();g.setHgap(10);g.setVgap(10);g.setPadding(new Insets(10));for(int i=0;i<6;i++)g.getColumnConstraints().add(new ColumnConstraints(150));return g;}
+    private double num(TextField f){return Double.parseDouble(f.getText().trim());}
+    private String setting(String k,String d){try(PreparedStatement p=db.prepareStatement("SELECT v FROM settings WHERE k=?")){p.setString(1,k);try(ResultSet r=p.executeQuery()){return r.next()?r.getString(1):d;}}catch(Exception e){return d;}}
+    private void setSetting(String k,String v){try(PreparedStatement p=db.prepareStatement("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)")){p.setString(1,k);p.setString(2,v);p.executeUpdate();}catch(Exception e){alert("Settings",e.getMessage());}}
+    private Button primary(String t){Button b=new Button(t);b.setPrefHeight(39);b.setStyle("-fx-background-color:#147d68;-fx-text-fill:white;-fx-font-weight:bold;-fx-background-radius:6;-fx-padding:8 18;");return b;}
+    private void alert(String h,String m){Alert a=new Alert(Alert.AlertType.INFORMATION);a.setTitle("Al-Dawa Medicos");a.setHeaderText(h);a.setContentText(m);a.showAndWait();}
+    private TableView<String[]> table(String sql,String[] names){
+        TableView<String[]> tv=new TableView<String[]>();tv.setPrefHeight(270);
+        for(int i=0;i<names.length;i++){final int x=i;TableColumn<String[],String> c=new TableColumn<String[],String>(names[i]);c.setCellValueFactory(d->new javafx.beans.property.SimpleStringProperty(x<d.getValue().length?d.getValue()[x]:""));c.setPrefWidth(Math.max(90,850/names.length));tv.getColumns().add(c);}
+        try(Statement s=db.createStatement();ResultSet r=s.executeQuery(sql)){while(r.next()){String[] row=new String[names.length];for(int i=0;i<names.length;i++)row[i]=r.getString(i+1);tv.getItems().add(row);}}catch(Exception e){status.setText(e.getMessage());}
+        return tv;
+    }
+    public void stop() throws Exception {if(db!=null&&!db.isClosed())db.close();}
+    public static void main(String[] a){launch(a);}
 }
