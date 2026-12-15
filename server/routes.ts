@@ -1943,7 +1943,8 @@ export function createApiRouter(): express.Router {
   router.post('/purchases/:id/edit-prices', requirePerm('purchases'), (req: AuthedRequest, res: Response) => {
     const purchaseId = Number(req.params.id);
     const body = req.body as { itemCosts?: Array<{ itemId: number; unitCostPaisas: number }> };
-    if (!Number.isInteger(purchaseId) || purchaseId <= 0 || !Array.isArray(body.itemCosts) || body.itemCosts.length === 0) {
+    const itemCosts = Array.isArray(body.itemCosts) ? body.itemCosts : [];
+    if (!Number.isInteger(purchaseId) || purchaseId <= 0 || itemCosts.length === 0) {
       res.status(400).json({ error: 'A valid purchase and updated item prices are required.' });
       return;
     }
@@ -1954,9 +1955,9 @@ export function createApiRouter(): express.Router {
           | undefined;
         if (!purchase) throw new Error('Purchase bill not found.');
         const items = tx.prepare('SELECT id, medicine_id, batch_id, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, batch_number FROM purchase_items WHERE purchase_id = ?').all(purchaseId) as Array<Record<string, unknown>>;
-        if (items.length !== body.itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
+        if (items.length !== itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
         const submitted = new Map<number, number>();
-        for (const entry of body.itemCosts) {
+        for (const entry of itemCosts) {
           if (!Number.isInteger(entry.itemId) || !Number.isFinite(entry.unitCostPaisas) || entry.unitCostPaisas < 0) {
             throw new Error('Every purchase price must be a valid non-negative amount.');
           }
