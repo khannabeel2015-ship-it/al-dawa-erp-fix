@@ -6,10 +6,19 @@ const path = require('path');
 
 let serverProcess = null;
 let mainWindow = null;
+let isQuitting = false;
+let startupComplete = false;
+let usingExistingService = false;
 const PORT = 31786;
 const APP_ROOT = app.getAppPath();
 const LOG_DIR = app.getPath('userData');
 const LOG_FILE = path.join(LOG_DIR, 'desktop-service.log');
+
+// Only one desktop instance may manage the local service at a time.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+}
 
 function log(message) {
   try { fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\r\n`); } catch (_) {}
@@ -18,18 +27,27 @@ function log(message) {
 function waitForServer(timeoutMs) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
+    let settled = false;
     const probe = () => {
+      if (settled) return;
       const req = http.get(`http://127.0.0.1:${PORT}/healthz`, (res) => {
         res.resume();
-        if (res.statusCode && res.statusCode < 500) resolve();
-        else retry();
+        if (res.statusCode && res.statusCode < 500) {
+          settled = true;
+          resolve();
+        } else retry();
       });
       req.on('error', retry);
       req.setTimeout(900, () => req.destroy());
     };
     const retry = () => {
-      if (Date.now() - started > timeoutMs) reject(new Error('The local pharmacy service did not start.'));
-      else setTimeout(probe, 350);
+      if (settled) return;
+      if (Date.now() - started > timeoutMs) {
+        settled = true;
+        reject(new Error('The local pharmacy service did not start.'));
+      } else {
+        setTimeout(probe, 350);
+      }
     };
     probe();
   });
@@ -61,13 +79,18 @@ function startLocalService() {
   });
   serverProcess.on('exit', (code, signal) => {
     log(`Server process exited. code=${code}, signal=${signal}`);
-    if (code && !app.isQuitting) {
+    if (code && !isQuitting && startupComplete) {
       dialog.showErrorBox('Al-Dawa Medicos', 'The local database service stopped unexpectedly. Please restart the application.');
     }
   });
 }
 
 function createWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -87,22 +110,43 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-app.whenReady().then(async () => {
-  try {
-    log('Desktop application starting.');
-    startLocalService();
-    await waitForServer(25000);
-    log('Local service health check passed. Opening desktop window.');
-    createWindow();
-  } catch (error) {
-    log(`Startup failure: ${error.stack || error.message || error}`);
-    dialog.showErrorBox('Al-Dawa Medicos could not start', `${String(error.message || error)}\n\nDiagnostic log: ${LOG_FILE}`);
-    app.quit();
-  }
-});
+if (hasSingleInstanceLock) {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    try {
+      log('Desktop application starting.');
+      // A previous app crash can leave its child server running. Reuse it
+      // instead of launching a second process on the same port.
+      try {
+        await waitForServer(1200);
+        usingExistingService = true;
+        log('An existing local service is healthy; reusing it.');
+      } catch (_) {
+        startLocalService();
+        await waitForServer(25000);
+      }
+      log('Local service health check passed. Opening desktop window.');
+      startupComplete = true;
+      createWindow();
+    } catch (error) {
+      log(`Startup failure: ${error.stack || error.message || error}`);
+      dialog.showErrorBox('Al-Dawa Medicos could not start', `${String(error.message || error)}\n\nDiagnostic log: ${LOG_FILE}`);
+      app.quit();
+    }
+  });
+}
 
 app.on('before-quit', () => {
-  app.isQuitting = true;
-  if (serverProcess && !serverProcess.killed) serverProcess.kill();
+  isQuitting = true;
+  if (serverProcess && !serverProcess.killed) {
+    try { serverProcess.kill(); } catch (error) { log(`Could not stop local service: ${error.message}`); }
+  }
 });
 app.on('window-all-closed', () => app.quit());
