@@ -853,7 +853,9 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_daily_sessions_status ON daily_sessions(status, business_date);
     `,
   },
-];\n\nfunction runMigrations(db: DbLike): void {
+];
+
+function runMigrations(db: DbLike): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
