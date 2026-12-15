@@ -1110,7 +1110,7 @@ export function TransactionsModules({
         </div>
       )}
 
-      {receiptSale && <ReceiptModal sale={receiptSale} settings={settings} onClose={() => setReceiptSale(null)} />}
+      {receiptSale && <ReceiptModal sale={receiptSale} settings={settings} previousBalancePaisas={0} onClose={() => setReceiptSale(null)} />}
     </div>
   );
 }
