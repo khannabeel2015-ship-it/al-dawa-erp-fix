@@ -62,15 +62,31 @@ export function formatThreeUnitStock(totalBase: number, boxToStrip: number, stri
   return `${sign}${parts.join(' · ')}`;
 }
 
+export function getUnitLabel(med: Medicine, unit: SellingUnit): string {
+  if (unit === 'BOX') return med.unit3Name || 'Box';
+  if (unit === 'STRIP') return med.unit2Name || 'Strip';
+  return med.baseUnitName || 'Tablet';
+}
+
+export function getEnabledUnits(med: Medicine): SellingUnit[] {
+  return [
+    'TABLET',
+    ...(med.unit2Enabled === false ? [] : ['STRIP' as const]),
+    ...(med.unit3Enabled === false ? [] : ['BOX' as const]),
+  ];
+}
+
 export function getUnitPricePaisas(med: Medicine, unit: SellingUnit): number {
   if (unit === 'BOX') return med.boxPricePaisas;
   if (unit === 'STRIP') return med.stripPricePaisas;
   return med.tabletPricePaisas;
 }
 
-export function getUnitFactor(med: Pick<Medicine, 'boxToStrip' | 'stripToTablet'>, unit: SellingUnit): number {
-  if (unit === 'BOX') return med.boxToStrip * med.stripToTablet;
-  if (unit === 'STRIP') return med.stripToTablet;
+export function getUnitFactor(med: Pick<Medicine, 'boxToStrip' | 'stripToTablet'> & Partial<Pick<Medicine, 'unit2Factor' | 'unit3Factor'>>, unit: SellingUnit): number {
+  const unit2 = Math.max(1, Number(med.unit2Factor ?? med.stripToTablet) || 1);
+  const unit3 = Math.max(1, Number(med.unit3Factor ?? med.boxToStrip) || 1);
+  if (unit === 'BOX') return unit2 * unit3;
+  if (unit === 'STRIP') return unit2;
   return 1;
 }
 
