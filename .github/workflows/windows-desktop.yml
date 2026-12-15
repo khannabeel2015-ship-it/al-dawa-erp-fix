@@ -32,6 +32,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path release/Al-Dawa-Medicos | Out-Null
           Copy-Item desktop/target/al-dawa-desktop-1.0.0.jar release/Al-Dawa-Medicos/
           Copy-Item desktop/start_desktop.bat release/Al-Dawa-Medicos/
+          Copy-Item -Recurse $env:JAVA_HOME release/Al-Dawa-Medicos/runtime
           @'
           AL-DAWA MEDICOS - DESKTOP TEST BUILD
           This is a JavaFX desktop application using a local SQLite database.
