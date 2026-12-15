@@ -985,7 +985,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     <label className="block font-semibold text-[#172B4D] mb-1">Form</label>
                     <select
                       value={medForm.dosageForm}
-                      onChange={(e) => setMedForm({ ...medForm, dosageForm: e.target.value })}
+                      onChange={(e) => { const form = e.target.value; const defaultBase = ({ Tablet: 'Tablet', Capsule: 'Capsule', Syrup: 'Bottle', Injection: 'Vial', Drops: 'Bottle', Cream: 'Tube', Ointment: 'Tube', Sachet: 'Sachet', Suspension: 'Bottle', Lotion: 'Bottle', Gel: 'Tube' } as Record<string, string>)[form] || medForm.baseUnitName; setMedForm({ ...medForm, dosageForm: form, baseUnitName: defaultBase }); }}
                       className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
                     >
                       <option value="Tablet">Tablet</option>
