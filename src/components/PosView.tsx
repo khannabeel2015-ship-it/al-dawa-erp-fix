@@ -217,13 +217,18 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     const q = medQuery.trim();
     const exactBarcode = medicines.find((m) => m.barcode === q);
     if (exactBarcode) {
+      const validUnits = getEnabledUnits(exactBarcode);
+      const unit = validUnits.includes(selectedUnit) ? selectedUnit : validUnits[0];
       setSelectedMed(exactBarcode);
-      addMedicineToCart(exactBarcode, selectedUnit, parseInt(qtyInput, 10) || 1);
+      setSelectedUnit(unit);
+      addMedicineToCart(exactBarcode, unit, parseInt(qtyInput, 10) || 1);
       setMedQuery('');
       return;
     }
     if (selectedMed) {
-      addMedicineToCart(selectedMed, selectedUnit, parseInt(qtyInput, 10) || 1);
+      const validUnits = getEnabledUnits(selectedMed);
+      const unit = validUnits.includes(selectedUnit) ? selectedUnit : validUnits[0];
+      addMedicineToCart(selectedMed, unit, parseInt(qtyInput, 10) || 1);
     }
   };
 
