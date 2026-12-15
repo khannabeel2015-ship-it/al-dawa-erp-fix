@@ -193,9 +193,11 @@ class SqlJsDbAdapter implements DbLike {
 async function getSqlJs(): Promise<SqlJsStatic> {
   if (cachedSqlJs) return cachedSqlJs;
   const wasmCandidates = [
-    typeof __dirname === 'string' ? path.join(__dirname, 'sql-wasm.wasm') : '',
-    path.resolve(process.cwd(), 'win7-dist', 'sql-wasm.wasm'),
+    // Prefer the WASM shipped beside the currently installed sql.js JS loader.
+    // A stale copied win7-dist WASM can otherwise mismatch sql-wasm.js in CI.
     path.resolve(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+    path.resolve(process.cwd(), 'win7-dist', 'sql-wasm.wasm'),
+    typeof __dirname === 'string' ? path.join(__dirname, 'sql-wasm.wasm') : '',
   ].filter(Boolean);
 
   const wasmPath = wasmCandidates.find((p) => fs.existsSync(p));
