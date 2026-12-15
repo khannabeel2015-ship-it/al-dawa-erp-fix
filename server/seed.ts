@@ -65,7 +65,7 @@ export function seedIfEmpty(): void {
     };
 
     const insertSetting = tx.prepare(
-      'INSERT INTO application_settings (key, value) VALUES (?, ?)'
+      'INSERT OR IGNORE INTO application_settings (key, value) VALUES (?, ?)'
     );
     for (const [key, value] of Object.entries(defaults)) {
       insertSetting.run(key, value);
