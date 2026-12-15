@@ -45,7 +45,7 @@ export function seedIfEmpty(): void {
       pharmacyName: 'AL-DAWA MEDICOS',
       pharmacyAddress: 'Aqsa Masjid, Main Mominabad Road, Karachi',
       pharmacyPhone: '',
-      pharmacyLogoUrl: '',
+      pharmacyLogoUrl: '/assets/aistudio/WhatsApp_Image_2026-12-14_at_6.13.51_PM_1ff17390.jpeg',
       receiptSize: '80mm',
       printerName: '',
       backupDirectory: getDefaultBackupDir(),
