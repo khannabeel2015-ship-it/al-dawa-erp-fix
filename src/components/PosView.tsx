@@ -6,6 +6,7 @@ import {
   formatMedicineStock,
   getUnitFactor,
   getUnitPricePaisas,
+  getLargestUnitFactor,
   getUnitLabel,
   getEnabledUnits,
   toPaisas,
@@ -173,7 +174,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const estimatedCogsPaisas = useMemo(
     () =>
       cart.reduce((acc, line) => {
-        const basePerBox = line.medicine.boxToStrip * line.medicine.stripToTablet;
+        const basePerBox = getLargestUnitFactor(line.medicine);
         const unitFactor = getUnitFactor(line.medicine, line.unit);
         const approxCostPerBase = line.medicine.purchasePricePaisas / basePerBox;
         return acc + Math.round(line.qty * unitFactor * approxCostPerBase);
