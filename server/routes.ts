@@ -1945,10 +1945,9 @@ export function createApiRouter(): express.Router {
             | { id: number; medicine_id: number; qty_base: number }
             | undefined;
           if (!batch) throw new Error('The linked stock batch no longer exists.');
-          const linkedCount = Number((tx.prepare('SELECT COUNT(*) AS n FROM purchase_items WHERE batch_id = ?').get(batchId) as { n: number }).n);
-          if (linkedCount > 1) {
-            throw new Error(`Batch ${String(item.batch_number)} is shared by multiple purchase bills. Editing its cost could change another bill, so this batch needs a separate stock correction.`);
-          }
+          // A medicine batch may legitimately be supplied on multiple purchase bills.
+          // Keep each purchase line's cost independent, then recalculate the shared
+          // batch's weighted-average cost from all linked purchase lines.
           const otherMovements = Number((tx.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE batch_id = ? AND movement_type <> 'PURCHASE'").get(batchId) as { n: number }).n);
           if (otherMovements > 0) {
             throw new Error(`Batch ${String(item.batch_number)} already has sales, returns, or stock adjustments. For safety, its purchase price cannot be edited after stock activity.`);
@@ -1957,9 +1956,22 @@ export function createApiRouter(): express.Router {
           if (qtyBase <= 0) throw new Error('Invalid stock quantity on this purchase line.');
           const lineTotal = Math.round(Number(item.qty) * newUnitCost) - Number(item.discount_paisas) + Number(item.tax_paisas);
           if (lineTotal < 0) throw new Error('The updated line total cannot be negative.');
-          const costPerBaseX100 = Math.round((lineTotal * 100) / qtyBase);
           tx.prepare('UPDATE purchase_items SET unit_cost_paisas = ?, line_total_paisas = ? WHERE id = ?').run(newUnitCost, lineTotal, itemId);
-          tx.prepare('UPDATE medicine_batches SET purchase_cost_paisas = ?, cost_per_base_x100 = ? WHERE id = ?').run(newUnitCost, costPerBaseX100, batchId);
+
+          const batchCost = tx.prepare(
+            `SELECT COALESCE(SUM(line_total_paisas), 0) AS total_cost,
+                    COALESCE(SUM(qty_base), 0) AS total_qty
+             FROM purchase_items WHERE batch_id = ?`
+          ).get(batchId) as { total_cost: number; total_qty: number };
+          if (batchCost.total_qty <= 0) throw new Error('Cannot calculate the shared batch cost because its purchase quantity is zero.');
+          const avgCostPerBaseX100 = Math.round((batchCost.total_cost * 100) / batchCost.total_qty);
+          const medUnits = tx.prepare('SELECT box_to_strip, strip_to_tablet FROM medicines WHERE id = ?').get(Number(item.medicine_id)) as
+            | { box_to_strip: number; strip_to_tablet: number }
+            | undefined;
+          if (!medUnits) throw new Error('Medicine linked to this batch no longer exists.');
+          const avgBoxCost = Math.round((avgCostPerBaseX100 * medUnits.box_to_strip * medUnits.strip_to_tablet) / 100);
+          tx.prepare('UPDATE medicine_batches SET purchase_cost_paisas = ?, cost_per_base_x100 = ? WHERE id = ?')
+            .run(avgBoxCost, avgCostPerBaseX100, batchId);
           subtotalPaisas += lineTotal;
         }
         const totalPaisas = Math.max(0, subtotalPaisas - purchase.discount_paisas + purchase.tax_paisas);
