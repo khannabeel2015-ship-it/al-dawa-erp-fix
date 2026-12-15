@@ -202,6 +202,9 @@ async function getSqlJs(): Promise<SqlJsStatic> {
   cachedSqlJs = await initSqlJs(
     wasmPath
       ? {
+          // Supplying the exact WASM bytes avoids browser-style asset resolution
+          // differences in Node 22 CI and the bundled Node 13 Windows 7 runtime.
+          wasmBinary: fs.readFileSync(wasmPath),
           locateFile: () => wasmPath,
         }
       : undefined
