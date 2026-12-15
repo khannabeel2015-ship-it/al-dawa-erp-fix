@@ -206,7 +206,7 @@ async function getSqlJs(): Promise<SqlJsStatic> {
       ? {
           // Supplying the exact WASM bytes avoids browser-style asset resolution
           // differences in Node 22 CI and the bundled Node 13 Windows 7 runtime.
-          wasmBinary: fs.readFileSync(wasmPath),
+          wasmBinary: (() => { const bytes = fs.readFileSync(wasmPath); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer; })(),
           locateFile: () => wasmPath,
         }
       : undefined
