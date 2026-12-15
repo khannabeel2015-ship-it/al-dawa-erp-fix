@@ -564,6 +564,13 @@ export function createApiRouter(): express.Router {
         boxPricePaisas: Number(r.box_price_paisas),
         boxToStrip: Number(r.box_to_strip),
         stripToTablet: Number(r.strip_to_tablet),
+        baseUnitName: String(r.base_unit_name || 'Tablet'),
+        unit2Enabled: Number(r.unit2_enabled ?? 1) === 1,
+        unit2Name: String(r.unit2_name || 'Strip'),
+        unit2Factor: Number(r.unit2_factor || r.strip_to_tablet || 10),
+        unit3Enabled: Number(r.unit3_enabled ?? 1) === 1,
+        unit3Name: String(r.unit3_name || 'Box'),
+        unit3Factor: Number(r.unit3_factor || r.box_to_strip || 10),
         defaultSupplierId: r.default_supplier_id ? Number(r.default_supplier_id) : null,
         defaultSupplierName: String(r.default_supplier_name),
         minStockBase: Number(r.min_stock_base),
@@ -581,7 +588,13 @@ export function createApiRouter(): express.Router {
     const name = String(body.name || '').trim();
     const barcode = String(body.barcode || '').trim();
     const boxToStrip = Math.max(1, Number(body.boxToStrip || 1));
-    const stripToTablet = Math.max(1, Number(body.stripToTablet || 1));
+    const stripToTablet = Math.max(1, Number(body.unit2Factor || body.stripToTablet || 1));
+    const boxToStrip = Math.max(1, Number(body.unit3Factor || body.boxToStrip || 1));
+    const baseUnitName = String(body.baseUnitName || 'Tablet').trim();
+    const unit2Enabled = body.unit2Enabled === false ? 0 : 1;
+    const unit2Name = String(body.unit2Name || 'Strip').trim();
+    const unit3Enabled = body.unit3Enabled === false ? 0 : 1;
+    const unit3Name = String(body.unit3Name || 'Box').trim();
 
     if (!name || !barcode) {
       res.status(400).json({ error: 'Medicine name and barcode are required.' });
@@ -602,8 +615,9 @@ export function createApiRouter(): express.Router {
             `INSERT INTO medicines (
               name, generic_name, strength, dosage_form, brand, manufacturer_id, category_id, barcode, description,
               purchase_price_paisas, tablet_price_paisas, strip_price_paisas, box_price_paisas,
-              box_to_strip, strip_to_tablet, default_supplier_id, min_stock_base, rack_location, tax_percent, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              box_to_strip, strip_to_tablet, default_supplier_id, min_stock_base, rack_location, tax_percent, status, created_at,
+              base_unit_name, unit2_enabled, unit2_name, unit2_factor, unit3_enabled, unit3_name, unit3_factor
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(
             name,
@@ -626,7 +640,8 @@ export function createApiRouter(): express.Router {
             String(body.rackLocation || '').trim(),
             Number(body.taxPercent || 0),
             String(body.status || 'ACTIVE'),
-            new Date().toISOString()
+            new Date().toISOString(),
+            baseUnitName, unit2Enabled, unit2Name, stripToTablet, unit3Enabled, unit3Name, boxToStrip
           );
         const newId = Number(r.lastInsertRowid);
 
@@ -700,6 +715,7 @@ export function createApiRouter(): express.Router {
             name = ?, generic_name = ?, strength = ?, dosage_form = ?, brand = ?, manufacturer_id = ?, category_id = ?,
             barcode = ?, description = ?, purchase_price_paisas = ?, tablet_price_paisas = ?,
             strip_price_paisas = ?, box_price_paisas = ?, box_to_strip = ?, strip_to_tablet = ?,
+            base_unit_name = ?, unit2_enabled = ?, unit2_name = ?, unit2_factor = ?, unit3_enabled = ?, unit3_name = ?, unit3_factor = ?,
             default_supplier_id = ?, min_stock_base = ?, rack_location = ?, tax_percent = ?, status = ?
            WHERE id = ?`
         ).run(
@@ -718,6 +734,7 @@ export function createApiRouter(): express.Router {
           Math.round(Number(body.boxPricePaisas || 0)),
           boxToStrip,
           stripToTablet,
+          baseUnitName, unit2Enabled, unit2Name, stripToTablet, unit3Enabled, unit3Name, boxToStrip,
           body.defaultSupplierId ? Number(body.defaultSupplierId) : null,
           Math.max(0, Math.round(Number(body.minStockBase || 100))),
           String(body.rackLocation || '').trim(),
