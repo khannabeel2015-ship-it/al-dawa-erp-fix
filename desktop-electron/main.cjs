@@ -1,4 +1,5 @@
 const { app, BrowserWindow, dialog } = require('electron');
+const fs = require('fs');
 const { spawn } = require('child_process');
 const http = require('http');
 const path = require('path');
@@ -7,6 +8,12 @@ let serverProcess = null;
 let mainWindow = null;
 const PORT = 31786;
 const APP_ROOT = app.getAppPath();
+const LOG_DIR = app.getPath('userData');
+const LOG_FILE = path.join(LOG_DIR, 'desktop-service.log');
+
+function log(message) {
+  try { fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\r\n`); } catch (_) {}
+}
 
 function waitForServer(timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -29,7 +36,9 @@ function waitForServer(timeoutMs) {
 }
 
 function startLocalService() {
-  const serverFile = path.join(APP_ROOT, 'win7-dist', 'server.cjs');
+  const serverFile = path.join(`${APP_ROOT}.unpacked`, 'win7-dist', 'server.cjs');
+  log(`Starting local service: ${serverFile}`);
+  log(`App root: ${APP_ROOT}`);
   const dataDir = path.join(app.getPath('userData'), 'data');
   const backupDir = path.join(app.getPath('userData'), 'backups');
   const env = Object.assign({}, process.env, {
@@ -45,9 +54,13 @@ function startLocalService() {
     cwd: path.dirname(process.execPath),
     env,
     windowsHide: true,
-    stdio: 'ignore'
+    stdio: ['ignore', fs.openSync(LOG_FILE, 'a'), fs.openSync(LOG_FILE, 'a')]
   });
-  serverProcess.on('exit', (code) => {
+  serverProcess.on('error', (error) => {
+    log(`Server process spawn error: ${error.stack || error.message}`);
+  });
+  serverProcess.on('exit', (code, signal) => {
+    log(`Server process exited. code=${code}, signal=${signal}`);
     if (code && !app.isQuitting) {
       dialog.showErrorBox('Al-Dawa Medicos', 'The local database service stopped unexpectedly. Please restart the application.');
     }
@@ -76,11 +89,14 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   try {
+    log('Desktop application starting.');
     startLocalService();
     await waitForServer(25000);
+    log('Local service health check passed. Opening desktop window.');
     createWindow();
   } catch (error) {
-    dialog.showErrorBox('Al-Dawa Medicos could not start', String(error.message || error));
+    log(`Startup failure: ${error.stack || error.message || error}`);
+    dialog.showErrorBox('Al-Dawa Medicos could not start', `${String(error.message || error)}\n\nDiagnostic log: ${LOG_FILE}`);
     app.quit();
   }
 });
