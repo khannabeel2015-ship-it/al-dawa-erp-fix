@@ -1,29 +1,50 @@
-# Al-Dawa Medicos — Native Windows Desktop Edition
+# Al-Dawa Medicos — Native Windows Desktop Test Build
 
-This is the **desktop conversion track**. It is a JavaFX application: it opens a real Windows desktop window and does not start Express, Vite, a localhost web server, or a browser.
+This branch builds a native JavaFX desktop window. It does not start Express, Vite, a localhost web server, or a browser.
 
-## Target environment
-- Windows 7 SP1 64-bit, single PC, fully offline
-- Java 8 + JavaFX 8 runtime (JavaFX is included in Oracle JDK/JRE 8 distributions)
-- SQLite database stored locally under the user's application data directory
-- Keyboard-first navigation and 1280×800 layout
+## Test package
+The GitHub Actions workflow creates a portable ZIP containing the desktop JAR and a Java 8 + JavaFX runtime. Extract the ZIP, open the `Al-Dawa-Medicos` folder, and double-click `start_desktop.bat`. No internet connection is needed to launch the extracted package.
+
+## Target
+- Windows 7 SP1 64-bit
+- Single PC, offline operation
+- Local SQLite database at `%APPDATA%\AlDawaMedicos\al_dawa_medicos.db`
+- 1280 × 800 desktop layout
+- Java 8 / JavaFX 8 runtime bundled in the Windows test package
+
+## Current implemented areas
+- Sign-in for Administrator and Cashier accounts; passwords are upgraded to SHA-256 hashes on sign-in and can be changed in settings
+- Medicine master with tablet, strip, and box prices and conversion quantities
+- POS sale flow, percentage discount cap, customer selection, paid amount and change
+- Stock deduction on sale and stock addition on purchase
+- Customer and supplier master records
+- Purchase entry
+- Customer receipts and supplier payments, including account transaction history
+- Sales and purchase return entry against original invoice / purchase reference
+- Expenses and cashbook
+- Basic sales, purchase, expense and low-stock reports
+- Medicine CSV import and export
+- Manual backup, automatic backup after key transactions, configurable backup folder, and database restore
+- Compact receipt print action and shop address setting
+
+## Known limitations — test before real use
+This is a test build, not yet a fully validated production ERP. In particular:
+- Cashier/admin screen permissions are not yet fully enforced.
+- Batch-level inventory, batch expiry allocation, and expiry alerts are not implemented.
+- Medicine editing/deletion and barcode workflow need further work.
+- Profit reporting needs purchase-cost allocation and return-aware net sales calculations.
+- Customer and supplier ledgers are basic; opening balances and transaction history should be reconciled during testing.
+- The app has been compiled on a Windows build runner, but has not yet been physically tested on your Windows 7 SP1 computer or with your printer.
+
+## First login
+- Administrator: `admin` / `admin123`
+- Cashier: `cashier` / `cashier123`
+
+Immediately sign in, open **Users & Settings**, and change the password for the account you use. The database is created locally on first launch. Start with test records and take a backup before testing returns or restore.
 
 ## Build (developer PC)
-Install JDK 8 and Maven 3.6.x, then run:
+Use a Windows 7-compatible Java 8 distribution with JavaFX 8 and Maven 3.6.x, then run:
 ```bat
 cd desktop
 mvn clean package
 ```
-The shaded JAR is written under `desktop/target/`.
-
-## Run
-The Windows test package includes a Java 8 + JavaFX runtime. Extract the ZIP and double-click `start_desktop.bat`. If you build manually, Java 8 with JavaFX is required:
-```bat
-java -jar target/al-dawa-desktop-1.0.0.jar
-```
-On Windows 7, use a Java 8 distribution that still supports Windows 7 and includes JavaFX 8. Do not use modern JavaFX releases that require newer Windows versions.
-
-## Migration status
-The JavaFX shell and local SQLite foundation are being introduced alongside the existing web code so the current branch and existing database are not destroyed. This is **not yet a feature-complete replacement**: POS transactions, medicine/batch stock, purchases, customer/supplier ledgers, returns, reports, receipt printing, backup/restore, and password-compatible login must be ported and tested before real pharmacy use.
-
-The existing web app and its data are deliberately left untouched. The desktop edition currently uses a separate local database file until a verified migration/import routine is implemented.
