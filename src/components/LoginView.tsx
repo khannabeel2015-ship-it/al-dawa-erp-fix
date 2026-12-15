@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Lock, User as UserIcon } from 'lucide-react';
+import { Eye, EyeOff, Lock, User as UserIcon } from 'lucide-react';
 import { apiFetch, setStoredToken } from '../lib/api';
 import type { AppSettings, User } from '../types';
 
@@ -8,8 +8,9 @@ interface LoginViewProps {
 }
 
 export function LoginView({ onLoginSuccess }: LoginViewProps) {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -96,13 +97,22 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
               <div className="relative">
                 <Lock className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-[#E2E8F0] rounded bg-white text-[#172B4D] focus:outline-none focus:border-[#3978D5] focus:ring-2 focus:ring-[#3978D5]/15"
+                  className="w-full pl-9 pr-10 py-2 text-sm border border-[#E2E8F0] rounded bg-white text-[#172B4D] focus:outline-none focus:border-[#3978D5] focus:ring-2 focus:ring-[#3978D5]/15"
                   placeholder="Enter password"
                   required
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#172B4D] cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -115,31 +125,6 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
             </button>
           </form>
 
-          <div className="mt-6 pt-5 border-t border-[#E2E8F0]">
-            <div className="text-[11px] font-semibold text-[#64748B] mb-2">Quick Counter Presets</div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setUsername('admin');
-                  setPassword('admin123');
-                }}
-                className="px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded bg-[#F3F5F9] hover:bg-slate-200/70 text-[#172B4D] cursor-pointer"
-              >
-                Admin: admin / admin123
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUsername('cashier');
-                  setPassword('cashier123');
-                }}
-                className="px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded bg-[#F3F5F9] hover:bg-slate-200/70 text-[#172B4D] cursor-pointer"
-              >
-                Cashier: cashier / cashier123
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>
