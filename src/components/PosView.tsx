@@ -418,7 +418,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       }
       if (e.altKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
         e.preventDefault();
-        const nextUnit: SellingUnit = e.key === '1' ? 'TABLET' : e.key === '2' ? 'STRIP' : 'BOX';
+        const requestedUnit: SellingUnit = e.key === '1' ? 'TABLET' : e.key === '2' ? 'STRIP' : 'BOX';
+        const nextUnit = selectedMed && getEnabledUnits(selectedMed).includes(requestedUnit) ? requestedUnit : (selectedMed ? getEnabledUnits(selectedMed)[0] : 'TABLET');
         setSelectedUnit(nextUnit);
         if (selectedCartUid) {
           setCart((prev) => prev.map((l) => (l.uid === selectedCartUid ? { ...l, unit: nextUnit } : l)));
