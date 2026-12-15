@@ -867,6 +867,7 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE medicines ADD COLUMN unit3_enabled INTEGER NOT NULL DEFAULT 1;
       ALTER TABLE medicines ADD COLUMN unit3_name TEXT NOT NULL DEFAULT 'Box';
       ALTER TABLE medicines ADD COLUMN unit3_factor INTEGER NOT NULL DEFAULT 10;
+      UPDATE medicines SET unit2_factor = strip_to_tablet, unit3_factor = box_to_strip;
     `,
   }
 ];
