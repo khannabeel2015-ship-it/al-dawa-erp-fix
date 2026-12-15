@@ -856,7 +856,6 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_daily_sessions_status ON daily_sessions(status, business_date);
     `,
   },
-,
   {
     version: 5,
     name: 'configurable_medicine_selling_units',
