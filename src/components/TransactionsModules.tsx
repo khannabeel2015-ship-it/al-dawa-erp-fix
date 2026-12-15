@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitPricePaisas } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
@@ -114,9 +114,9 @@ export function TransactionsModules({
           medicineId: String(meds[0].id),
           batchNumber: `B-${Date.now().toString().slice(-4)}`,
           expiryDate: '2028-06-30',
-          unit: 'BOX',
+          unit: getEnabledUnits(meds[0]).slice(-1)[0],
           qty: '5',
-          unitCostRupees: (meds[0].purchasePricePaisas / 100).toString(),
+          unitCostRupees: (getUnitPricePaisas(meds[0], getEnabledUnits(meds[0]).slice(-1)[0]) / 100).toString(),
         },
       ]);
     }
@@ -463,7 +463,7 @@ export function TransactionsModules({
               <label className="block text-xs font-medium text-[#172B4D] mb-1">Batch to Return</label>
               <select
                 value={prBatchId}
-                onChange={(e) => setPrBatchId(e.target.value)}
+                onChange={(e) => { const batchId = e.target.value; setPrBatchId(batchId); const batch = batches.find((b) => String(b.id) === batchId); const med = medicines.find((m) => m.id === batch?.medicineId); if (med) setPrUnit(getEnabledUnits(med).slice(-1)[0]); }}
                 className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
               >
                 {batches
