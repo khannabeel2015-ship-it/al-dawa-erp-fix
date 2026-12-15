@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
@@ -483,9 +483,7 @@ export function TransactionsModules({
                   onChange={(e) => setPrUnit(e.target.value as SellingUnit)}
                   className="w-full px-2 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
                 >
-                  <option value="BOX">Box</option>
-                  <option value="STRIP">Strip</option>
-                  <option value="TABLET">Tablet</option>
+                  {(() => { const batch = batches.find((b) => String(b.id) === prBatchId); const med = medicines.find((m) => m.id === batch?.medicineId); return med ? getEnabledUnits(med).map((u) => <option key={u} value={u}>{getUnitLabel(med, u)}</option>) : null; })()}
                 </select>
               </div>
               <div>
@@ -1003,9 +1001,7 @@ export function TransactionsModules({
                       }}
                       className="col-span-2 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
                     >
-                      <option value="BOX">Box</option>
-                      <option value="STRIP">Strip</option>
-                      <option value="TABLET">Tablet</option>
+                      {getEnabledUnits(medicines.find((m) => String(m.id) === it.medicineId) || medicines[0]).map((u) => <option key={u} value={u}>{getUnitLabel(medicines.find((m) => String(m.id) === it.medicineId) || medicines[0], u)}</option>)}
                     </select>
                     <input
                       type="number"
