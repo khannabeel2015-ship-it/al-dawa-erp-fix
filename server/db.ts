@@ -870,6 +870,7 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE medicines ADD COLUMN unit3_name TEXT NOT NULL DEFAULT 'Box';
       ALTER TABLE medicines ADD COLUMN unit3_factor INTEGER NOT NULL DEFAULT 10;
       UPDATE medicines SET unit2_factor = strip_to_tablet, unit3_factor = box_to_strip;
+      UPDATE medicines SET base_unit_name = CASE lower(dosage_form) WHEN 'syrup' THEN 'Bottle' WHEN 'injection' THEN 'Vial' WHEN 'drops' THEN 'Bottle' WHEN 'cream' THEN 'Tube' WHEN 'ointment' THEN 'Tube' WHEN 'gel' THEN 'Tube' WHEN 'sachet' THEN 'Sachet' ELSE 'Tablet' END;
     `,
   }
 ];
