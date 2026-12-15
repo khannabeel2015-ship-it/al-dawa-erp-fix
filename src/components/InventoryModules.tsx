@@ -1031,7 +1031,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   </div>}
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Purchase Price (Largest Unit PKR)</label>
+                  <label className="block font-semibold text-[#172B4D] mb-1">Purchase Price (PKR per {medForm.unit3Enabled ? medForm.unit3Name : medForm.unit2Enabled ? medForm.unit2Name : medForm.baseUnitName})</label>
                   <input
                     type="number"
                     step="0.01"
@@ -1209,7 +1209,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     {!editingMed && (
                       <>
                         <div>
-                          <label className="block font-semibold text-[#172B4D] mb-1">Opening Stock (Boxes)</label>
+                          <label className="block font-semibold text-[#172B4D] mb-1">Opening Stock ({medForm.unit3Enabled ? medForm.unit3Name : medForm.unit2Enabled ? medForm.unit2Name : medForm.baseUnitName})</label>
                           <input
                             type="number"
                             min={0}
