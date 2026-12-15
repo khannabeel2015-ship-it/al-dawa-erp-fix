@@ -308,7 +308,8 @@ public class DesktopApp extends Application {
         for(byte b:bytes)out.append(String.format(Locale.US,"%02x",b&0xff));
         return out.toString();
     }
-    private String join(String[] a){StringBuilder b=new StringBuilder();for(int i=0;i<a.length;i++){if(i>0)b.append(",");b.append(a[i]);}return b.toString();}\n    private GridPane grid(){GridPane g=new GridPane();g.setHgap(10);g.setVgap(10);g.setPadding(new Insets(10));for(int i=0;i<6;i++)g.getColumnConstraints().add(new ColumnConstraints(150));return g;}
+    private String join(String[] a){StringBuilder b=new StringBuilder();for(int i=0;i<a.length;i++){if(i>0)b.append(",");b.append(a[i]);}return b.toString();}
+    private GridPane grid(){GridPane g=new GridPane();g.setHgap(10);g.setVgap(10);g.setPadding(new Insets(10));for(int i=0;i<6;i++)g.getColumnConstraints().add(new ColumnConstraints(150));return g;}
     private double num(TextField f){return Double.parseDouble(f.getText().trim());}
     private String setting(String k,String d){try(PreparedStatement p=db.prepareStatement("SELECT v FROM settings WHERE k=?")){p.setString(1,k);try(ResultSet r=p.executeQuery()){return r.next()?r.getString(1):d;}}catch(Exception e){return d;}}
     private void setSetting(String k,String v){try(PreparedStatement p=db.prepareStatement("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)")){p.setString(1,k);p.setString(2,v);p.executeUpdate();}catch(Exception e){alert("Settings",e.getMessage());}}
