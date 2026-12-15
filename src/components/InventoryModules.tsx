@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Download, Plus, Search, Upload, Edit2, Trash2, ChevronDown } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr, formatThreeUnitStock, toPaisas } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, formatThreeUnitStock, formatMedicineStock, toPaisas } from '../lib/api';
 import type {
   AppSettings,
   Manufacturer,
@@ -575,7 +575,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                           m.totalStockBase <= 0 ? 'text-[#DC2626]' : isLow ? 'text-[#D97706]' : 'text-[#16A34A]'
                         }`}
                       >
-                        {formatThreeUnitStock(m.totalStockBase, m.boxToStrip, m.stripToTablet)}
+                        {formatMedicineStock(m)}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#172B4D]">
                         {m.totalStockBase}
@@ -1056,6 +1056,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                       required
                       placeholder={medForm.unit2Name || 'Unit 2'}
                       value={medForm.stripPrice}
+                      required={medForm.unit2Enabled}
                       onChange={(e) => { setAutoUnitPrices(false); setMedForm({ ...medForm, stripPrice: e.target.value }); }}
                       className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded"
                     />
@@ -1065,6 +1066,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                       required
                       placeholder={medForm.unit3Name || 'Unit 3'}
                       value={medForm.boxPrice}
+                      required={medForm.unit3Enabled}
                       onChange={(e) => {
                         const value = e.target.value;
                         const price = Number(value);
