@@ -108,6 +108,11 @@ function requirePerm(perm: PermissionKey) {
   };
 }
 
+function ensureSellingUnitEnabled(unit: SellingUnit, unit2Enabled: number, unit3Enabled: number): void {
+  if (unit === 'STRIP' && unit2Enabled === 0) throw new Error('This medicine has its second selling unit disabled.');
+  if (unit === 'BOX' && unit3Enabled === 0) throw new Error('This medicine has its third selling unit disabled.');
+}
+
 function getUnitFactor(unit: SellingUnit, boxToStrip: number, stripToTablet: number): number {
   if (unit === 'BOX') return boxToStrip * stripToTablet;
   if (unit === 'STRIP') return stripToTablet;
@@ -1207,11 +1212,14 @@ export function createApiRouter(): express.Router {
                 box_price_paisas: number;
                 box_to_strip: number;
                 strip_to_tablet: number;
+                unit2_enabled: number;
+                unit3_enabled: number;
                 tax_percent: number;
                 status: string;
               }
             | undefined;
           if (!med || med.status !== 'ACTIVE') throw new Error(`Medicine #${item.medicineId} is unavailable.`);
+          ensureSellingUnitEnabled(item.unit, med.unit2_enabled, med.unit3_enabled);
 
           const factor = getUnitFactor(item.unit, med.box_to_strip, med.strip_to_tablet);
           const qtyBaseNeeded = Math.round(item.qty * factor);
@@ -1821,10 +1829,11 @@ export function createApiRouter(): express.Router {
         const purchaseId = Number(pRes.lastInsertRowid);
 
         for (const it of body.items) {
-          const med = tx.prepare('SELECT box_to_strip, strip_to_tablet FROM medicines WHERE id = ?').get(it.medicineId) as
-            | { box_to_strip: number; strip_to_tablet: number }
+          const med = tx.prepare('SELECT box_to_strip, strip_to_tablet, unit2_enabled, unit3_enabled FROM medicines WHERE id = ?').get(it.medicineId) as
+            | { box_to_strip: number; strip_to_tablet: number; unit2_enabled: number; unit3_enabled: number }
             | undefined;
           if (!med) throw new Error(`Medicine #${it.medicineId} not found.`);
+          ensureSellingUnitEnabled(it.unit, med.unit2_enabled, med.unit3_enabled);
 
           const factor = getUnitFactor(it.unit, med.box_to_strip, med.strip_to_tablet);
           const qtyBase = Math.round(it.qty * factor);
