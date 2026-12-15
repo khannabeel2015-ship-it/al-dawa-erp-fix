@@ -209,7 +209,7 @@ public class DesktopApp extends Application {
         for(int i=0;i<cols.length;i++){f[i]=new TextField();f[i].setPromptText(labels[i]);g.add(f[i],i%2,(i/2));}
         Button save=primary("SAVE");Label msg=new Label();
         save.setOnAction(e->{try{StringBuilder sql=new StringBuilder("INSERT INTO "+table+"(");StringBuilder vals=new StringBuilder(" VALUES(");for(int i=0;i<cols.length;i++){if(i>0){sql.append(",");vals.append(",");}sql.append(cols[i]);vals.append("?");}sql.append(")").append(vals).append(")");try(PreparedStatement p=db.prepareStatement(sql.toString())){for(int i=0;i<f.length;i++){if(cols[i].equals("balance"))p.setDouble(i+1,num(f[i]));else p.setString(i+1,f[i].getText());}p.executeUpdate();msg.setText("Saved");for(TextField x:f)x.clear();}}catch(Exception ex){msg.setText(ex.getMessage());}});
-        content.getChildren().addAll(g,save,msg,table("SELECT * FROM "+table+" ORDER BY id DESC LIMIT 300",cols));
+        content.getChildren().addAll(g,save,msg,table("SELECT "+join(cols)+" FROM "+table+" ORDER BY id DESC LIMIT 300",cols));
     }
 
     private void purchases(){
@@ -260,7 +260,7 @@ public class DesktopApp extends Application {
         try(InputStream in=new FileInputStream(new File(System.getenv("APPDATA"),"AlDawaMedicos\\al_dawa_medicos.db"));OutputStream os=new FileOutputStream(out)){byte[] b=new byte[8192];int n;while((n=in.read(b))>0)os.write(b,0,n);}
     }
 
-    private GridPane grid(){GridPane g=new GridPane();g.setHgap(10);g.setVgap(10);g.setPadding(new Insets(10));for(int i=0;i<6;i++)g.getColumnConstraints().add(new ColumnConstraints(150));return g;}
+    private String join(String[] a){StringBuilder b=new StringBuilder();for(int i=0;i<a.length;i++){if(i>0)b.append(",");b.append(a[i]);}return b.toString();}\n    private GridPane grid(){GridPane g=new GridPane();g.setHgap(10);g.setVgap(10);g.setPadding(new Insets(10));for(int i=0;i<6;i++)g.getColumnConstraints().add(new ColumnConstraints(150));return g;}
     private double num(TextField f){return Double.parseDouble(f.getText().trim());}
     private String setting(String k,String d){try(PreparedStatement p=db.prepareStatement("SELECT v FROM settings WHERE k=?")){p.setString(1,k);try(ResultSet r=p.executeQuery()){return r.next()?r.getString(1):d;}}catch(Exception e){return d;}}
     private void setSetting(String k,String v){try(PreparedStatement p=db.prepareStatement("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)")){p.setString(1,k);p.setString(2,v);p.executeUpdate();}catch(Exception e){alert("Settings",e.getMessage());}}
