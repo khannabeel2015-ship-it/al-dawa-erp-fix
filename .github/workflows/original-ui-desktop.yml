@@ -30,6 +30,8 @@ jobs:
           $env:ALDAWA_DATA_DIR = Join-Path $env:RUNNER_TEMP 'aldawa-test-data'
           $env:ALDAWA_BACKUP_DIR = Join-Path $env:RUNNER_TEMP 'aldawa-test-backups'
           npm test
+      - name: Type-check application
+        run: npm run lint
       - name: Build original React UI and Windows 7 server bundle
         run: npm run build
       - name: Package native desktop app
