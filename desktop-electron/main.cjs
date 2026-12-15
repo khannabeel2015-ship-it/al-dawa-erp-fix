@@ -12,7 +12,7 @@ function waitForServer(timeoutMs) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const probe = () => {
-      const req = http.get(`http://127.0.0.1:${PORT}/api/health`, (res) => {
+      const req = http.get(`http://127.0.0.1:${PORT}/healthz`, (res) => {
         res.resume();
         if (res.statusCode && res.statusCode < 500) resolve();
         else retry();
@@ -42,7 +42,7 @@ function startLocalService() {
     ALDAWA_SQLITE_DRIVER: 'sqljs'
   });
   serverProcess = spawn(process.execPath, [serverFile], {
-    cwd: APP_ROOT,
+    cwd: path.dirname(process.execPath),
     env,
     windowsHide: true,
     stdio: 'ignore'
