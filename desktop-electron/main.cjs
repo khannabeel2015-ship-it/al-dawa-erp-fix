@@ -68,7 +68,7 @@ function startLocalService() {
   const env = Object.assign({}, process.env, {
     NODE_ENV: 'production',
     PORT: String(PORT),
-    ALDAWA_APP_ROOT: APP_ROOT,
+    ALDAWA_APP_ROOT: `${APP_ROOT}.unpacked`,
     ALDAWA_DATA_DIR: dataDir,
     ALDAWA_BACKUP_DIR: backupDir,
     ALDAWA_SQLITE_DRIVER: 'sqljs'
