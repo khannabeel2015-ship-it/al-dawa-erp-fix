@@ -38,12 +38,16 @@ exit /b 1
 
 :start_win7_bundle
 echo Starting AL-DAWA MEDICOS offline server (standalone bundle) on port %PORT%...
-start "AL-DAWA MEDICOS Server" /min cmd /c "cd /d "%~dp0" && set NODE_ENV=production&& set PORT=%PORT%&& "%NODE_BIN%" "%~dp0win7-dist\server.cjs""
+set "NODE_ENV=production"
+set "PORT=%PORT%"
+start "AL-DAWA MEDICOS Server" /min "%NODE_BIN%" "%~dp0win7-dist\server.cjs"
 goto :wait_for_server
 
 :start_tsx_server
 echo Starting AL-DAWA MEDICOS offline server on port %PORT%...
-start "AL-DAWA MEDICOS Server" /min cmd /c "cd /d "%~dp0" && set NODE_ENV=production&& set PORT=%PORT%&& call "%~dp0node_modules\.bin\tsx.cmd" server.ts"
+set "NODE_ENV=production"
+set "PORT=%PORT%"
+start "AL-DAWA MEDICOS Server" /min "%~dp0node_modules\.bin\tsx.cmd" server.ts
 
 :wait_for_server
 :: Wait up to 20 seconds for port 3000 to respond (compatible with Node 13 and Node 22)
