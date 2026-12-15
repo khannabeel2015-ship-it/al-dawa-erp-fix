@@ -62,7 +62,7 @@ export function formatThreeUnitStock(totalBase: number, boxToStrip: number, stri
   return `${sign}${parts.join(' · ')}`;
 }
 
-export function getUnitLabel(med: Medicine | undefined, unit: SellingUnit): string {
+export function getUnitLabel(med: Medicine | null | undefined, unit: SellingUnit): string {
   if (unit === 'BOX') return med?.unit3Name || 'Box';
   if (unit === 'STRIP') return med?.unit2Name || 'Strip';
   return med?.baseUnitName || 'Tablet';
