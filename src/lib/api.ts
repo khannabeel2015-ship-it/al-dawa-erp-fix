@@ -77,6 +77,27 @@ export function getEnabledUnits(med: Medicine | undefined): SellingUnit[] {
   ];
 }
 
+export function formatMedicineStock(med: Medicine): string {
+  const baseFactor = 1;
+  const unit2Factor = Math.max(1, med.unit2Factor || med.stripToTablet || 1);
+  const unit3Factor = unit2Factor * Math.max(1, med.unit3Factor || med.boxToStrip || 1);
+  const total = Math.max(0, med.totalStockBase);
+  const parts: string[] = [];
+  let remaining = total;
+  if (med.unit3Enabled !== false) {
+    const n = Math.floor(remaining / unit3Factor);
+    if (n) parts.push(`${n} ${med.unit3Name || 'Unit 3'}`);
+    remaining %= unit3Factor;
+  }
+  if (med.unit2Enabled !== false) {
+    const n = Math.floor(remaining / unit2Factor);
+    if (n) parts.push(`${n} ${med.unit2Name || 'Unit 2'}`);
+    remaining %= unit2Factor;
+  }
+  if (remaining || parts.length === 0) parts.push(`${remaining} ${med.baseUnitName || 'Unit'}`);
+  return parts.join(' · ');
+}
+
 export function getUnitPricePaisas(med: Medicine, unit: SellingUnit): number {
   if (unit === 'BOX') return med.boxPricePaisas;
   if (unit === 'STRIP') return med.stripPricePaisas;
