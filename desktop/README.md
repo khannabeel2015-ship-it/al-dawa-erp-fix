@@ -17,7 +17,7 @@ mvn clean package
 The shaded JAR is written under `desktop/target/`.
 
 ## Run
-With Java 8 installed:
+The Windows test package includes a Java 8 + JavaFX runtime. Extract the ZIP and double-click `start_desktop.bat`. If you build manually, Java 8 with JavaFX is required:
 ```bat
 java -jar target/al-dawa-desktop-1.0.0.jar
 ```
