@@ -1058,7 +1058,6 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     <input
                       type="number"
                       step="0.01"
-                      required
                       placeholder={medForm.unit2Name || 'Unit 2'}
                       value={medForm.stripPrice}
                       required={medForm.unit2Enabled}
@@ -1068,7 +1067,6 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     <input
                       type="number"
                       step="0.01"
-                      required
                       placeholder={medForm.unit3Name || 'Unit 3'}
                       value={medForm.boxPrice}
                       required={medForm.unit3Enabled}
