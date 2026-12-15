@@ -1,0 +1,51 @@
+name: Al-Dawa Medicos Windows desktop build
+
+on:
+  push:
+    branches: [windows-desktop-javafx]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/windows-desktop.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install Java 8 with JavaFX
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "8"
+          java-package: jdk+fx
+          architecture: x64
+          cache: maven
+      - name: Build desktop application
+        working-directory: desktop
+        shell: cmd
+        run: mvn -B clean package
+      - name: Stage test package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release/Al-Dawa-Medicos | Out-Null
+          Copy-Item desktop/target/al-dawa-desktop-1.0.0.jar release/Al-Dawa-Medicos/
+          Copy-Item desktop/start_desktop.bat release/Al-Dawa-Medicos/
+          Copy-Item -Recurse $env:JAVA_HOME release/Al-Dawa-Medicos/runtime
+          @'
+          AL-DAWA MEDICOS - DESKTOP TEST BUILD
+          This is a JavaFX desktop application using a local SQLite database.
+          Requires a Windows 7-compatible 64-bit Java 8 runtime with JavaFX.
+          Do not use real pharmacy data until the test build is validated.
+          Default test login: admin / admin123
+          Change the default password before entering any business data.
+          '@ | Set-Content release/Al-Dawa-Medicos/READ-ME-FIRST.txt
+          Compress-Archive -Path release/Al-Dawa-Medicos -DestinationPath release/Al-Dawa-Medicos-Windows-Test.zip -Force
+      - name: Upload Windows desktop test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Al-Dawa-Medicos-Windows-Test
+          path: release/Al-Dawa-Medicos-Windows-Test.zip
+          if-no-files-found: error
+          retention-days: 30
