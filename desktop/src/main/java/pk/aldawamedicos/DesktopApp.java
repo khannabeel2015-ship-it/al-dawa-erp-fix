@@ -26,7 +26,7 @@ public class DesktopApp extends Application {
     private final Map<String,TextField> fields=new LinkedHashMap<String,TextField>();
     private final List<CartLine> cart=new ArrayList<CartLine>();
     private Label status=new Label("Ready • Offline database");
-    private static final String[] NAV={"Dashboard","Point of Sale","Medicines & Stock","Customers","Suppliers","Purchases","Sales & Returns","Expenses","Cashbook","Reports","Users & Settings","Backup / Restore"};
+    private static final String[] NAV={"Dashboard","Point of Sale","Medicines & Stock","Customers","Suppliers","Purchases","Sales & Returns","Expenses","Cashbook","Account Payments","Reports","Users & Settings","Backup / Restore"};
     private static class CartLine {
         int id, qty, baseQty; String name, unit; double price;
         CartLine(int i,String n,int q,String u,double p,int b){id=i;name=n;qty=q;unit=u;price=p;baseQty=b;}
@@ -59,6 +59,7 @@ public class DesktopApp extends Application {
             q.execute("CREATE TABLE IF NOT EXISTS purchase_items(id INTEGER PRIMARY KEY AUTOINCREMENT,purchase_id INTEGER,medicine_id INTEGER,qty_tablets INTEGER,cost REAL)");
             q.execute("CREATE TABLE IF NOT EXISTS expenses(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,category TEXT,description TEXT,amount REAL)");
             q.execute("CREATE TABLE IF NOT EXISTS cashbook(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,description TEXT,kind TEXT,amount REAL)");
+            q.execute("CREATE TABLE IF NOT EXISTS account_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,party_type TEXT,party_id INTEGER,party_name TEXT,kind TEXT,amount REAL,note TEXT,user_name TEXT)");
             q.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)");
             q.execute("INSERT OR IGNORE INTO settings VALUES('shop_address','Aqsa Masjid, Main Mominabad Road, Karachi')");
             q.execute("INSERT OR IGNORE INTO settings VALUES('max_discount','10')");
@@ -110,6 +111,7 @@ public class DesktopApp extends Application {
         else if(name.equals("Suppliers")) simpleTable("suppliers",new String[]{"name","phone","address","balance"},new String[]{"Supplier name","Phone","Address","Opening balance"});
         else if(name.equals("Expenses")) expenses();
         else if(name.equals("Cashbook")) cashbook();
+        else if(name.equals("Account Payments")) accountPayments();
         else if(name.equals("Purchases")) purchases();
         else if(name.equals("Sales & Returns")) sales();
         else if(name.equals("Reports")) reports();
@@ -237,6 +239,38 @@ public class DesktopApp extends Application {
         save.setOnAction(e->{try(PreparedStatement p=db.prepareStatement("INSERT INTO cashbook(date,description,kind,amount) VALUES(date('now','localtime'),?,?,?)")){p.setString(1,desc.getText());p.setString(2,kind.getValue());p.setDouble(3,Double.parseDouble(amount.getText()));p.executeUpdate();msg.setText("Cash entry saved");}catch(Exception ex){msg.setText(ex.getMessage());}});
         content.getChildren().addAll(new HBox(8,desc,kind,amount,save),msg,table("SELECT * FROM cashbook ORDER BY id DESC LIMIT 300",new String[]{"id","date","description","kind","amount"}));
     }
+
+    private void accountPayments(){
+        ComboBox<String> kind=new ComboBox<String>();kind.getItems().addAll("Receive from customer","Pay to supplier");kind.setValue("Receive from customer");
+        TextField party=new TextField();party.setPromptText("Exact customer / supplier name");
+        TextField amount=new TextField();amount.setPromptText("Amount Rs");
+        TextField note=new TextField();note.setPromptText("Payment note / reference");
+        Label msg=new Label();Button post=primary("POST PAYMENT");
+        post.setOnAction(e->{
+            String k=kind.getValue();String table=k.startsWith("Receive")?"customers":"suppliers";
+            String type=k.startsWith("Receive")?"CUSTOMER":"SUPPLIER";
+            String cashKind=k.startsWith("Receive")?"IN":"OUT";
+            try{
+                double value=Double.parseDouble(amount.getText().trim());if(value<=0)throw new Exception("Enter an amount greater than zero.");
+                long id;double balance;
+                try(PreparedStatement p=db.prepareStatement("SELECT id,balance FROM "+table+" WHERE name=? ORDER BY id LIMIT 1")){
+                    p.setString(1,party.getText().trim());try(ResultSet r=p.executeQuery()){if(!r.next())throw new Exception(type+" not found. Check the exact name.");id=r.getLong(1);balance=r.getDouble(2);}
+                }
+                if(value>balance+0.0001)throw new Exception("Amount is greater than the outstanding balance (Rs "+String.format(Locale.US,"%.2f",balance)+").");
+                db.setAutoCommit(false);
+                try(PreparedStatement p=db.prepareStatement("UPDATE "+table+" SET balance=balance-? WHERE id=?")){p.setDouble(1,value);p.setLong(2,id);p.executeUpdate();}
+                try(PreparedStatement p=db.prepareStatement("INSERT INTO account_transactions(date,party_type,party_id,party_name,kind,amount,note,user_name) VALUES(date('now','localtime'),?,?,?,?,?,?,?)")){
+                    p.setString(1,type);p.setLong(2,id);p.setString(3,party.getText().trim());p.setString(4,cashKind);p.setDouble(5,value);p.setString(6,note.getText());p.setString(7,username);p.executeUpdate();
+                }
+                try(PreparedStatement p=db.prepareStatement("INSERT INTO cashbook(date,description,kind,amount) VALUES(date('now','localtime'),?,?,?)")){
+                    p.setString(1,(type.equals("CUSTOMER")?"Customer receipt: ":"Supplier payment: ")+party.getText().trim());p.setString(2,cashKind);p.setDouble(3,value);p.executeUpdate();
+                }
+                db.commit();db.setAutoCommit(true);msg.setText("Payment posted successfully. Updated balance: Rs "+String.format(Locale.US,"%.2f",balance-value));amount.clear();note.clear();backupQuiet();
+            }catch(Exception ex){try{db.rollback();db.setAutoCommit(true);}catch(Exception ignored){}msg.setText("Payment not posted: "+ex.getMessage());}
+        });
+        content.getChildren().addAll(new Label("Record customer receipts or supplier payments here. This screen works even when the POS cart is empty."),new HBox(10,kind,party,amount),new HBox(10,note,post),msg,table("SELECT id,date,party_type,party_name,kind,amount,note,user_name FROM account_transactions ORDER BY id DESC LIMIT 300",new String[]{"ID","Date","Type","Account","Cash","Amount","Note","User"}));
+    }
+
     private void sales(){content.getChildren().addAll(new Label("Sales history"),table("SELECT id,invoice,date,total,discount,paid,change_due,customer_id,username FROM sales ORDER BY id DESC LIMIT 500",new String[]{"ID","Invoice","Date","Total","Discount","Paid","Change","Customer","Cashier"}));}
     private void reports(){content.getChildren().addAll(tile("TOTAL SALES",scalar("SELECT COALESCE(SUM(total),0) FROM sales")),tile("TOTAL PURCHASES",scalar("SELECT COALESCE(SUM(total),0) FROM purchases")),tile("TOTAL EXPENSES",scalar("SELECT COALESCE(SUM(amount),0) FROM expenses")),tile("STOCK VALUE (COST NOT SET)",scalar("SELECT COUNT(*) FROM medicines WHERE stock_tablets<=reorder_level")),new Label("Low stock medicines"),table("SELECT id,name,stock_tablets,reorder_level,expiry FROM medicines WHERE stock_tablets<=reorder_level ORDER BY stock_tablets",new String[]{"ID","Medicine","Stock","Reorder","Expiry"}));}
     private void settings(){
