@@ -4,6 +4,7 @@ import {
   apiFetch,
   formatPkr,
   formatMedicineStock,
+  formatThreeUnitStock,
   getUnitFactor,
   getUnitPricePaisas,
   getLargestUnitFactor,
@@ -747,7 +748,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                             }}
                             className="px-1.5 py-1 text-[11px] border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                           >
-                            {getEnabledUnits(l.medicine).map((u) => <option key={u} value={u}>{getUnitLabel(l.medicine, u)}</option>)}
+                            {getEnabledUnits(line.medicine).map((u) => <option key={u} value={u}>{getUnitLabel(line.medicine, u)}</option>)}
                           </select>
                         </td>
                         <td className="px-2 py-2">
