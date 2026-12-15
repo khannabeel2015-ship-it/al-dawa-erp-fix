@@ -26,7 +26,7 @@ public class DesktopApp extends Application {
     private final Map<String,TextField> fields=new LinkedHashMap<String,TextField>();
     private final List<CartLine> cart=new ArrayList<CartLine>();
     private Label status=new Label("Ready • Offline database");
-    private static final String[] NAV={"Dashboard","Point of Sale","Medicines & Stock","Customers","Suppliers","Purchases","Sales & Returns","Expenses","Cashbook","Account Payments","Reports","Users & Settings","Backup / Restore"};
+    private static final String[] NAV={"Dashboard","Point of Sale","Medicines & Stock","Customers","Suppliers","Purchases","Sales & Returns","Returns","Expenses","Cashbook","Account Payments","Reports","Users & Settings","Backup / Restore"};
     private static class CartLine {
         int id, qty, baseQty; String name, unit; double price;
         CartLine(int i,String n,int q,String u,double p,int b){id=i;name=n;qty=q;unit=u;price=p;baseQty=b;}
@@ -60,6 +60,7 @@ public class DesktopApp extends Application {
             q.execute("CREATE TABLE IF NOT EXISTS expenses(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,category TEXT,description TEXT,amount REAL)");
             q.execute("CREATE TABLE IF NOT EXISTS cashbook(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,description TEXT,kind TEXT,amount REAL)");
             q.execute("CREATE TABLE IF NOT EXISTS account_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT,party_type TEXT,party_id INTEGER,party_name TEXT,kind TEXT,amount REAL,note TEXT,user_name TEXT)");
+            q.execute("CREATE TABLE IF NOT EXISTS return_records(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT,ref TEXT,medicine_id INTEGER,qty_tablets INTEGER,amount REAL,date TEXT,user_name TEXT)");
             q.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)");
             q.execute("INSERT OR IGNORE INTO settings VALUES('shop_address','Aqsa Masjid, Main Mominabad Road, Karachi')");
             q.execute("INSERT OR IGNORE INTO settings VALUES('max_discount','10')");
@@ -120,6 +121,7 @@ public class DesktopApp extends Application {
         else if(name.equals("Account Payments")) accountPayments();
         else if(name.equals("Purchases")) purchases();
         else if(name.equals("Sales & Returns")) sales();
+        else if(name.equals("Returns")) returnsPage();
         else if(name.equals("Reports")) reports();
         else if(name.equals("Users & Settings")) settings();
         else if(name.equals("Backup / Restore")) backup();
@@ -244,6 +246,48 @@ public class DesktopApp extends Application {
         TextField desc=new TextField();desc.setPromptText("Description");TextField amount=new TextField();amount.setPromptText("Amount Rs");ComboBox<String> kind=new ComboBox<String>();kind.getItems().addAll("IN","OUT");kind.setValue("IN");Button save=primary("POST CASH ENTRY");Label msg=new Label();
         save.setOnAction(e->{try(PreparedStatement p=db.prepareStatement("INSERT INTO cashbook(date,description,kind,amount) VALUES(date('now','localtime'),?,?,?)")){p.setString(1,desc.getText());p.setString(2,kind.getValue());p.setDouble(3,Double.parseDouble(amount.getText()));p.executeUpdate();msg.setText("Cash entry saved");}catch(Exception ex){msg.setText(ex.getMessage());}});
         content.getChildren().addAll(new HBox(8,desc,kind,amount,save),msg,table("SELECT * FROM cashbook ORDER BY id DESC LIMIT 300",new String[]{"id","date","description","kind","amount"}));
+    }
+
+
+    private void returnsPage(){
+        ComboBox<String> kind=new ComboBox<String>();kind.getItems().addAll("Sale return","Purchase return");kind.setValue("Sale return");
+        TextField ref=new TextField();ref.setPromptText("Original invoice / purchase ref");
+        TextField med=new TextField();med.setPromptText("Exact medicine name");
+        TextField qty=new TextField();qty.setPromptText("Quantity in tablets");
+        TextField amount=new TextField();amount.setPromptText("Refund / credit Rs");
+        Label msg=new Label();Button post=primary("POST RETURN");
+        post.setOnAction(e->{
+            try{
+                int q=Integer.parseInt(qty.getText().trim());double a=Double.parseDouble(amount.getText().trim());
+                if(q<=0||a<0)throw new Exception("Enter a valid quantity and amount.");
+                boolean sale=kind.getValue().startsWith("Sale");String k=sale?"SALE":"PURCHASE";
+                long mid,party=0;int original,returned=0;double lineTotal;
+                String sql=sale
+                    ?"SELECT si.medicine_id,si.base_qty,si.total FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN medicines m ON m.id=si.medicine_id WHERE s.invoice=? AND m.name=?"
+                    :"SELECT pi.medicine_id,pi.qty_tablets,pi.cost,COALESCE(p.supplier_id,0) FROM purchase_items pi JOIN purchases p ON p.id=pi.purchase_id JOIN medicines m ON m.id=pi.medicine_id WHERE p.ref=? AND m.name=?";
+                try(PreparedStatement p=db.prepareStatement(sql)){p.setString(1,ref.getText().trim());p.setString(2,med.getText().trim());try(ResultSet r=p.executeQuery()){
+                    if(!r.next())throw new Exception("Original reference or medicine was not found.");
+                    mid=r.getLong(1);original=r.getInt(2);lineTotal=r.getDouble(3);if(!sale)party=r.getLong(4);
+                }}
+                try(PreparedStatement p=db.prepareStatement("SELECT COALESCE(SUM(qty_tablets),0) FROM return_records WHERE kind=? AND ref=? AND medicine_id=?")){
+                    p.setString(1,k);p.setString(2,ref.getText().trim());p.setLong(3,mid);try(ResultSet r=p.executeQuery()){r.next();returned=r.getInt(1);}
+                }
+                if(q>original-returned)throw new Exception("Return quantity exceeds remaining original quantity.");
+                if(a>lineTotal*q/(double)original+0.01)throw new Exception("Refund exceeds the value of the returned quantity.");
+                db.setAutoCommit(false);
+                try(PreparedStatement p=db.prepareStatement("INSERT INTO return_records(kind,ref,medicine_id,qty_tablets,amount,date,user_name) VALUES(?,?,?,?,?,date('now','localtime'),?)")){
+                    p.setString(1,k);p.setString(2,ref.getText().trim());p.setLong(3,mid);p.setInt(4,q);p.setDouble(5,a);p.setString(6,username);p.executeUpdate();
+                }
+                String stockSql=sale?"UPDATE medicines SET stock_tablets=stock_tablets+? WHERE id=?":"UPDATE medicines SET stock_tablets=stock_tablets-? WHERE id=? AND stock_tablets>=?";
+                try(PreparedStatement p=db.prepareStatement(stockSql)){p.setInt(1,q);p.setLong(2,mid);if(!sale)p.setInt(3,q);if(p.executeUpdate()!=1)throw new Exception("Not enough stock to return to supplier.");}
+                if(!sale&&party>0)try(PreparedStatement p=db.prepareStatement("UPDATE suppliers SET balance=MAX(0,balance-?) WHERE id=?")){p.setDouble(1,a);p.setLong(2,party);p.executeUpdate();}
+                try(PreparedStatement p=db.prepareStatement("INSERT INTO cashbook(date,description,kind,amount) VALUES(date('now','localtime'),?,?,?)")){
+                    p.setString(1,k+" return "+ref.getText().trim());p.setString(2,sale?"OUT":"IN");p.setDouble(3,a);p.executeUpdate();
+                }
+                db.commit();db.setAutoCommit(true);msg.setText("Return recorded and stock updated.");qty.clear();amount.clear();backupQuiet();
+            }catch(Exception ex){try{db.rollback();db.setAutoCommit(true);}catch(Exception ignored){}msg.setText("Return failed: "+ex.getMessage());}
+        });
+        content.getChildren().addAll(new Label("Process returns against an original sale or purchase. Enter quantity in base tablets."),new HBox(8,kind,ref,med),new HBox(8,qty,amount,post),msg,table("SELECT id,date,kind,ref,medicine_id,qty_tablets,amount,user_name FROM return_records ORDER BY id DESC LIMIT 300",new String[]{"ID","Date","Type","Reference","Medicine ID","Qty tablets","Amount","User"}));
     }
 
     private void accountPayments(){
