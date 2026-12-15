@@ -6,6 +6,8 @@ import {
   formatThreeUnitStock,
   getUnitFactor,
   getUnitPricePaisas,
+  getUnitLabel,
+  getEnabledUnits,
   toPaisas,
 } from '../lib/api';
 import type { AppSettings, Customer, HeldSale, Medicine, PaymentMethod, Sale, SellingUnit } from '../types';
@@ -604,7 +606,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
               </div>
 
               <div className="grid grid-cols-3 gap-1.5">
-                {(['TABLET', 'STRIP', 'BOX'] as const).map((u, idx) => {
+                {getEnabledUnits(selectedMed).map((u, idx) => {
                   const price = getUnitPricePaisas(selectedMed, u);
                   const active = selectedUnit === u;
                   return (
@@ -619,7 +621,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                       }`}
                     >
                       <div className="text-[11px] font-semibold">
-                        {u === 'TABLET' ? 'Tablet' : u === 'STRIP' ? 'Strip' : 'Box'}{' '}
+                        {getUnitLabel(selectedMed, u)}{' '}
                         <span className="opacity-65 font-mono text-[9px]">Alt+{idx + 1}</span>
                       </div>
                       <div className={`text-[10px] font-mono tabular-nums ${active ? 'text-slate-200' : 'text-[#64748B]'}`}>
@@ -737,9 +739,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                             }}
                             className="px-1.5 py-1 text-[11px] border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                           >
-                            <option value="TABLET">Tablet</option>
-                            <option value="STRIP">Strip</option>
-                            <option value="BOX">Box</option>
+                            {getEnabledUnits(l.medicine).map((u) => <option key={u} value={u}>{getUnitLabel(l.medicine, u)}</option>)}
                           </select>
                         </td>
                         <td className="px-2 py-2">
