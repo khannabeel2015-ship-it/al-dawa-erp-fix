@@ -25,6 +25,11 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Run database and transaction tests
+        run: |
+          $env:ALDAWA_DATA_DIR = Join-Path $env:RUNNER_TEMP 'aldawa-test-data'
+          $env:ALDAWA_BACKUP_DIR = Join-Path $env:RUNNER_TEMP 'aldawa-test-backups'
+          npm test
       - name: Build original React UI and Windows 7 server bundle
         run: npm run build
       - name: Package native desktop app
