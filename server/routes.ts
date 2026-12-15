@@ -951,13 +951,14 @@ export function createApiRouter(): express.Router {
       runInTransaction((tx) => {
         const batch = tx
           .prepare(
-            `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.name as med_name
+            `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.unit2_enabled, m.unit3_enabled, m.name as med_name
              FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
           )
           .get(batchId) as
-          | { id: number; medicine_id: number; batch_number: string; qty_base: number; box_to_strip: number; strip_to_tablet: number; med_name: string }
+          | { id: number; medicine_id: number; batch_number: string; qty_base: number; box_to_strip: number; strip_to_tablet: number; unit2_enabled: number; unit3_enabled: number; med_name: string }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
+        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
 
         const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
         const delta = Math.round(qty * factor) * (adjustmentType === 'ADD' ? 1 : -1);
@@ -2081,10 +2082,13 @@ export function createApiRouter(): express.Router {
               purchase_id: number | null;
               box_to_strip: number;
               strip_to_tablet: number;
+              unit2_enabled: number;
+              unit3_enabled: number;
               med_name: string;
             }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
+        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
 
         const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
         const qtyBase = Math.round(qty * factor);
