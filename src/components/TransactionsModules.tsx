@@ -1103,7 +1103,7 @@ export function TransactionsModules({
                     className="col-span-3 min-w-0 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                 </div>
               ))}
-              <p className="text-[11px] text-[#B45309]">Safety: if this batch is shared with another bill or has already had stock activity, the system will block the edit to protect your records.</p>
+              <p className="text-[11px] text-[#B45309]">Safety: shared batches are supported. Each purchase bill keeps its own item cost, and the batch average cost is recalculated. Editing is blocked if the batch already has sales, returns, or stock adjustments.</p>
             </div>
             <div className="px-5 py-3 border-t border-[#E2E8F0] flex justify-end gap-2">
               <button type="button" onClick={() => setEditPurchase(null)} className="px-3.5 py-1.5 text-xs border border-[#E2E8F0] rounded text-[#64748B] cursor-pointer">Cancel</button>
