@@ -1137,7 +1137,7 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const activeSession = getDb().prepare('SELECT id FROM daily_sessions WHERE business_date = ? AND status = 'OPEN'').get(getBusinessDate());
+    const activeSession = getDb().prepare("SELECT id FROM daily_sessions WHERE business_date = ? AND status = 'OPEN'").get(getBusinessDate());
     if (!activeSession) {
       res.status(409).json({ error: 'Daily opening is required. Open today and enter the opening cash before making any sale.' });
       return;
