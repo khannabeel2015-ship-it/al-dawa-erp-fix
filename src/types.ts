@@ -400,6 +400,7 @@ export type NavSectionId =
   | 'suppliers'
   | 'expenses'
   | 'cashbook'
+  | 'daily-closing'
   | 'reports'
   | 'backup'
   | 'settings'

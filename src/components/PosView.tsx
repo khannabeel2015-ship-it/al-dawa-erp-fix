@@ -53,6 +53,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
   const [lastSale, setLastSale] = useState<Sale | null>(null);
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
+  const [receiptPreviousBalancePaisas, setReceiptPreviousBalancePaisas] = useState(0);
   const [showHeldDrawer, setShowHeldDrawer] = useState(false);
 
   const [showQuickPay, setShowQuickPay] = useState(false);
@@ -273,6 +274,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
       setLastSale(completed);
       if (printAfter) {
+        setReceiptPreviousBalancePaisas(selectedCustomer?.currentBalancePaisas ?? 0);
         setReceiptSale(completed);
       }
       setStatusNotice(`Saved ${completed.invoiceNo} · Total ${formatPkr(completed.grandTotalPaisas)}`);
@@ -840,7 +842,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
               {selectedCustomer && (
                 <div className="mt-1.5 px-2.5 py-1.5 bg-[#F3F5F9] border border-[#E2E8F0] rounded flex items-center justify-between text-[11px]">
-                  <span className="text-[#64748B]">Customer Due:</span>
+                  <span className="text-[#64748B]">Old Balance / Udhar:</span>
                   <span
                     className={`font-mono font-bold tabular-nums ${
                       selectedCustomer.currentBalancePaisas > 0 ? 'text-[#D97706]' : 'text-[#172B4D]'
@@ -918,7 +920,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                         : 'bg-[#F3F5F9] text-[#64748B] border-[#E2E8F0] hover:text-[#172B4D]'
                     }`}
                   >
-                    {m}
+                    {m === 'CREDIT' ? 'UDHAR' : m}
                   </button>
                 ))}
               </div>
@@ -980,7 +982,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   <span className="font-mono font-bold text-[#16A34A]">{formatPkr(changePaisas)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#64748B]">Added to Customer Due:</span>
+                  <span className="text-[#64748B]">New Udhar on This Bill:</span>
                   <span className={`font-mono font-bold ${remainingCreditPaisas > 0 ? 'text-[#D97706]' : 'text-[#172B4D]'}`}>
                     {formatPkr(remainingCreditPaisas)}
                   </span>
@@ -1120,6 +1122,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       {receiptSale && (
         <ReceiptModal
           sale={receiptSale}
+          previousBalancePaisas={receiptPreviousBalancePaisas}
           settings={settings}
           onClose={() => {
             setReceiptSale(null);

@@ -51,6 +51,8 @@ export function TransactionsModules({
 
   // New Purchase modal state
   const [showNewPurchase, setShowNewPurchase] = useState(false);
+  const [editPurchase, setEditPurchase] = useState<Purchase | null>(null);
+  const [editPurchaseCosts, setEditPurchaseCosts] = useState<Record<number, string>>({});
   const [purSupplierId, setPurSupplierId] = useState('');
   const [purSuppInv, setPurSuppInv] = useState('');
   const [purDate, setPurDate] = useState(new Date().toISOString().slice(0, 10));
@@ -208,6 +210,35 @@ export function TransactionsModules({
       });
       setMsg(`Saved purchase ${res.purchaseNo} and updated stock & supplier balance.`);
       setShowNewPurchase(false);
+      await loadData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  const openEditPurchase = (purchase: Purchase) => {
+    setErr('');
+    setMsg('');
+    setEditPurchase(purchase);
+    setEditPurchaseCosts(Object.fromEntries((purchase.items || []).map((item) => [item.id, (item.unitCostPaisas / 100).toFixed(2)])));
+  };
+
+  const handleSavePurchasePrices = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editPurchase) return;
+    setErr('');
+    try {
+      await apiFetch<{ purchaseNo: string; totalPaisas: number }>(`/api/purchases/${editPurchase.id}/edit-prices`, {
+        method: 'POST',
+        body: JSON.stringify({
+          itemCosts: (editPurchase.items || []).map((item) => ({
+            itemId: item.id,
+            unitCostPaisas: toPaisas(editPurchaseCosts[item.id] || '0'),
+          })),
+        }),
+      });
+      setMsg(`Purchase ${editPurchase.purchaseNo} prices updated. Stock and supplier due recalculated.`);
+      setEditPurchase(null);
       await loadData();
     } catch (e2) {
       setErr((e2 as Error).message);
@@ -382,7 +413,8 @@ export function TransactionsModules({
                   <th className="text-left font-semibold px-3 py-2.5">Date</th>
                   <th className="text-right font-semibold px-3 py-2.5">Total</th>
                   <th className="text-right font-semibold px-3 py-2.5">Paid</th>
-                  <th className="text-right font-semibold px-4 py-2.5">Supplier Due</th>
+                  <th className="text-right font-semibold px-3 py-2.5">Supplier Due</th>
+                  <th className="text-right font-semibold px-4 py-2.5">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
@@ -394,8 +426,13 @@ export function TransactionsModules({
                     <td className="px-3 py-2.5 font-mono text-[#64748B]">{p.purchaseDate}</td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">{formatPkr(p.totalPaisas)}</td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#16A34A]">{formatPkr(p.paidPaisas)}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[#D97706]">
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#D97706]">
                       {formatPkr(p.outstandingPaisas)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button type="button" onClick={() => openEditPurchase(p)} className="px-2.5 py-1 text-[11px] font-semibold text-[#3978D5] border border-[#BFDBFE] rounded hover:bg-[#EFF6FF] cursor-pointer">
+                        Edit Prices
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -1030,6 +1067,47 @@ export function TransactionsModules({
               >
                 Save Purchase (Ctrl+S)
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editPurchase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B4D]/45 p-4">
+          <form onSubmit={handleSavePurchasePrices} className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col">
+            <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-[#172B4D]">Edit Purchase Prices</h3>
+                <p className="text-[11px] text-[#64748B] mt-0.5">{editPurchase.purchaseNo} · {editPurchase.supplierName} · {editPurchase.purchaseDate}</p>
+              </div>
+              <button type="button" onClick={() => setEditPurchase(null)} className="text-xs text-[#64748B] cursor-pointer">Close</button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3 text-xs">
+              <p className="text-[#64748B]">Change the purchase rate for items on this bill only. Quantity and stock are not changed.</p>
+              <div className="grid grid-cols-12 gap-2 font-semibold text-[#64748B] px-2">
+                <span className="col-span-5">Medicine / Batch</span>
+                <span className="col-span-2">Qty</span>
+                <span className="col-span-2">Unit</span>
+                <span className="col-span-3">New Rate (Rs.)</span>
+              </div>
+              {(editPurchase.items || []).map((item) => (
+                <div key={item.id} className="grid grid-cols-12 gap-2 items-center bg-[#F3F5F9] p-2 rounded border border-[#E2E8F0]">
+                  <div className="col-span-5 min-w-0">
+                    <div className="font-semibold text-[#172B4D] truncate">{item.medicineName}</div>
+                    <div className="text-[10px] text-[#64748B]">Batch: {item.batchNumber}</div>
+                  </div>
+                  <span className="col-span-2 font-mono">{item.qty}</span>
+                  <span className="col-span-2">{item.unit}</span>
+                  <input type="number" min="0" step="0.01" required value={editPurchaseCosts[item.id] ?? ''}
+                    onChange={(e) => setEditPurchaseCosts((current) => ({ ...current, [item.id]: e.target.value }))}
+                    className="col-span-3 min-w-0 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
+                </div>
+              ))}
+              <p className="text-[11px] text-[#B45309]">Safety: if this batch is shared with another bill or has already had stock activity, the system will block the edit to protect your records.</p>
+            </div>
+            <div className="px-5 py-3 border-t border-[#E2E8F0] flex justify-end gap-2">
+              <button type="button" onClick={() => setEditPurchase(null)} className="px-3.5 py-1.5 text-xs border border-[#E2E8F0] rounded text-[#64748B] cursor-pointer">Cancel</button>
+              <button type="submit" className="px-4 py-1.5 text-xs font-semibold text-white bg-[#3978D5] rounded hover:bg-[#2D63B5] cursor-pointer">Save Price Changes</button>
             </div>
           </form>
         </div>

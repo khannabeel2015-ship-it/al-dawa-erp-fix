@@ -40,6 +40,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const [showMedForm, setShowMedForm] = useState(false);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
+  const [autoUnitPrices, setAutoUnitPrices] = useState(true);
 
   // CSV Preview state
   const [csvPreviewRows, setCsvPreviewRows] = useState<Array<Record<string, string>> | null>(null);
@@ -113,6 +114,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   }, [mode, initialSubTab]);
 
   const openNewMed = () => {
+    setAutoUnitPrices(true);
     setEditingMed(null);
     setShowMoreOptions(false);
     setShowAdvancedOptions(false);
@@ -179,6 +181,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   });
 
   const openEditMed = (m: Medicine) => {
+    setAutoUnitPrices(true);
     setEditingMed(m);
     setShowMoreOptions(true);
     setShowAdvancedOptions(false);
@@ -897,6 +900,25 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
 
             <div className="p-5 overflow-y-auto space-y-4 text-xs">
               {/* LEVEL 1: Basic Everyday Fields */}
+              <div className="flex items-center justify-between gap-3 rounded border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2">
+                <div>
+                  <div className="font-semibold text-[#172B4D]">Automatic strip & tablet prices</div>
+                  <div className="text-[10px] text-[#64748B]">Box price ÷ strips per box ÷ tablets per strip.</div>
+                </div>
+                <label className="inline-flex items-center gap-2 font-semibold text-[#3978D5] whitespace-nowrap">
+                  <input type="checkbox" checked={autoUnitPrices} onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setAutoUnitPrices(enabled);
+                    if (enabled && medForm.boxPrice.trim() !== '') {
+                      const price = Number(medForm.boxPrice);
+                      const strips = Math.max(1, Number(medForm.boxToStrip) || 1);
+                      const tablets = Math.max(1, Number(medForm.stripToTablet) || 1);
+                      if (Number.isFinite(price) && price >= 0) setMedForm((current) => ({ ...current, stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) }));
+                    }
+                  }} />
+                  Auto
+                </label>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-[#172B4D] mb-1">Medicine Name *</label>
@@ -960,7 +982,15 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     min={1}
                     required
                     value={medForm.boxToStrip}
-                    onChange={(e) => setMedForm({ ...medForm, boxToStrip: e.target.value })}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const strips = Math.max(1, Number(value) || 1);
+                      const tablets = Math.max(1, Number(medForm.stripToTablet) || 1);
+                      const price = Number(medForm.boxPrice);
+                      setMedForm((current) => ({ ...current, boxToStrip: value,
+                        ...(autoUnitPrices && current.boxPrice.trim() !== '' && Number.isFinite(price) && price >= 0
+                          ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) } : {}) }));
+                    }}
                     className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
                   />
                 </div>
@@ -971,7 +1001,15 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     min={1}
                     required
                     value={medForm.stripToTablet}
-                    onChange={(e) => setMedForm({ ...medForm, stripToTablet: e.target.value })}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const strips = Math.max(1, Number(medForm.boxToStrip) || 1);
+                      const tablets = Math.max(1, Number(value) || 1);
+                      const price = Number(medForm.boxPrice);
+                      setMedForm((current) => ({ ...current, stripToTablet: value,
+                        ...(autoUnitPrices && current.boxPrice.trim() !== '' && Number.isFinite(price) && price >= 0
+                          ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) } : {}) }));
+                    }}
                     className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
                   />
                 </div>
@@ -994,7 +1032,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     step="0.01"
                     required
                     value={medForm.tabletPrice}
-                    onChange={(e) => setMedForm({ ...medForm, tabletPrice: e.target.value })}
+                    onChange={(e) => { setAutoUnitPrices(false); setMedForm({ ...medForm, tabletPrice: e.target.value }); }}
                     className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
                   />
                 </div>
@@ -1007,7 +1045,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                       required
                       placeholder="Strip"
                       value={medForm.stripPrice}
-                      onChange={(e) => setMedForm({ ...medForm, stripPrice: e.target.value })}
+                      onChange={(e) => { setAutoUnitPrices(false); setMedForm({ ...medForm, stripPrice: e.target.value }); }}
                       className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded"
                     />
                     <input
@@ -1016,7 +1054,15 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                       required
                       placeholder="Box"
                       value={medForm.boxPrice}
-                      onChange={(e) => setMedForm({ ...medForm, boxPrice: e.target.value })}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        const price = Number(value);
+                        const strips = Math.max(1, Number(medForm.boxToStrip) || 1);
+                        const tablets = Math.max(1, Number(medForm.stripToTablet) || 1);
+                        setMedForm((current) => ({ ...current, boxPrice: value,
+                          ...(autoUnitPrices && value.trim() !== '' && Number.isFinite(price) && price >= 0
+                            ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) } : {}) }));
+                      }}
                       className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded"
                     />
                   </div>

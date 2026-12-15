@@ -10,6 +10,7 @@ import {
   Building2,
   Receipt,
   Landmark,
+  CalendarCheck,
   BarChart3,
   UserCog,
   DatabaseBackup,
@@ -28,6 +29,7 @@ import type { AppSettings, NavSectionId, PermissionKey, User } from './types';
 import { LoginView } from './components/LoginView';
 import { DashboardView } from './components/DashboardView';
 import { PosView } from './components/PosView';
+import { DailyClosingView } from './components/DailyClosingView';
 import { InventoryModules } from './components/InventoryModules';
 import { TransactionsModules } from './components/TransactionsModules';
 import { AccountsModules } from './components/AccountsModules';
@@ -58,6 +60,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'suppliers', label: 'Suppliers', group: 'ACCOUNTS', icon: Building2, perm: 'suppliers' },
   { id: 'expenses', label: 'Expenses', group: 'ACCOUNTS', icon: Receipt, perm: 'expenses' },
   { id: 'cashbook', label: 'Cashbook', group: 'ACCOUNTS', icon: Landmark, perm: 'reports' },
+  { id: 'daily-closing', label: 'Daily Opening / Closing', group: 'ACCOUNTS', icon: CalendarCheck, perm: 'reports' },
 
   { id: 'reports', label: 'Reports', group: 'ANALYTICS', icon: BarChart3, perm: 'reports' },
 
@@ -439,11 +442,12 @@ export default function App() {
           )}
 
           {activeNav === 'pos' && (
-            <PosView
-              settings={settings}
-              onSaleCompleted={() => setRefreshKey((k) => k + 1)}
-            />
+            <DailyClosingView mode="pos">
+              <PosView settings={settings} onSaleCompleted={() => setRefreshKey((k) => k + 1)} />
+            </DailyClosingView>
           )}
+
+          {activeNav === 'daily-closing' && <DailyClosingView mode="management" />}
 
           {(activeNav === 'medicines' || activeNav === 'stock') && (
             <InventoryModules
