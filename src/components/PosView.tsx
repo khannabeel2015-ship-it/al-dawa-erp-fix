@@ -4,6 +4,7 @@ import {
   apiFetch,
   formatPkr,
   formatThreeUnitStock,
+  formatMedicineStock,
   getUnitFactor,
   getUnitPricePaisas,
   getUnitLabel,
@@ -91,6 +92,12 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     void loadPosData();
     setTimeout(() => medSearchRef.current?.focus(), 40);
   }, []);
+
+  useEffect(() => {
+    if (selectedMed && !getEnabledUnits(selectedMed).includes(selectedUnit)) {
+      setSelectedUnit(getEnabledUnits(selectedMed)[0]);
+    }
+  }, [selectedMed, selectedUnit]);
 
   const filteredMedicines = useMemo(() => {
     const q = medQuery.trim().toLowerCase();
@@ -560,7 +567,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   key={m.id}
                   data-med-id={m.id}
                   type="button"
-                  onClick={() => setSelectedMed(m)}
+                  onClick={() => { setSelectedMed(m); setSelectedUnit(getEnabledUnits(m)[1] || getEnabledUnits(m)[0]); }}
                   onDoubleClick={() => addMedicineToCart(m, selectedUnit, parseInt(qtyInput, 10) || 1)}
                   className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
                     isSelected ? 'bg-[#3978D5]/10' : 'hover:bg-[#F3F5F9]'
@@ -601,7 +608,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   </div>
                 </div>
                 <div className="text-[11px] font-mono text-[#172B4D] tabular-nums">
-                  {selectedMed.totalStockBase} tabs
+                  {formatMedicineStock(selectedMed)}
                 </div>
               </div>
 
