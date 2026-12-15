@@ -120,6 +120,33 @@ function genSeqRef(prefix: string): string {
   return `${prefix}-${ts}-${rnd}`;
 }
 
+function getBusinessDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function mapDailySession(row: Record<string, unknown> | undefined) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    businessDate: String(row.business_date),
+    openingCashPaisas: Number(row.opening_cash_paisas),
+    openedAt: String(row.opened_at),
+    openedBy: Number(row.opened_by),
+    status: String(row.status),
+    closingExpectedPaisas: row.closing_expected_paisas == null ? null : Number(row.closing_expected_paisas),
+    closingActualPaisas: row.closing_actual_paisas == null ? null : Number(row.closing_actual_paisas),
+    closingDifferencePaisas: row.closing_difference_paisas == null ? null : Number(row.closing_difference_paisas),
+    closedAt: row.closed_at == null ? null : String(row.closed_at),
+    closedBy: row.closed_by == null ? null : Number(row.closed_by),
+    openingNotes: String(row.opening_notes || ''),
+    closingNotes: String(row.closing_notes || ''),
+  };
+}
+
 export function createApiRouter(): express.Router {
   const router = express.Router();
 
@@ -993,6 +1020,100 @@ export function createApiRouter(): express.Router {
     res.json({ ok: true });
   });
 
+  // --- DAILY CASH OPENING & CLOSING ---
+  router.get('/daily-sessions/current', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const businessDate = getBusinessDate();
+    const row = db.prepare('SELECT * FROM daily_sessions WHERE business_date = ?').get(businessDate) as Record<string, unknown> | undefined;
+    if (!row) {
+      res.json({ session: null, businessDate, cashInPaisas: 0, cashOutPaisas: 0, expectedCashPaisas: 0, salesTotalPaisas: 0, cashSalesPaisas: 0, creditSalesPaisas: 0 });
+      return;
+    }
+    const session = mapDailySession(row);
+    const cash = db.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE 0 END),0) as cash_in,
+              COALESCE(SUM(CASE WHEN direction='OUT' THEN amount_paisas ELSE 0 END),0) as cash_out
+       FROM cashbook WHERE payment_method='CASH' AND created_at >= ?`
+    ).get(String(row.opened_at)) as { cash_in: number; cash_out: number };
+    const sales = db.prepare(
+      `SELECT COALESCE(SUM(grand_total_paisas),0) as total,
+              COALESCE(SUM(CASE WHEN payment_method='CASH' THEN paid_paisas-change_paisas
+                                WHEN payment_method='SPLIT' THEN json_extract(payment_split_json, '$.cashPaisas')
+                                ELSE 0 END),0) as cash_sales,
+              COALESCE(SUM(credit_paisas),0) as credit_sales
+       FROM sales WHERE created_at >= ?`
+    ).get(String(row.opened_at)) as { total: number; cash_sales: number; credit_sales: number };
+    const cashIn = Number(cash.cash_in || 0);
+    const cashOut = Number(cash.cash_out || 0);
+    const expected = Number(row.opening_cash_paisas) + cashIn - cashOut;
+    res.json({
+      session, businessDate, cashInPaisas: cashIn, cashOutPaisas: cashOut,
+      expectedCashPaisas: expected, salesTotalPaisas: Number(sales.total || 0),
+      cashSalesPaisas: Number(sales.cash_sales || 0), creditSalesPaisas: Number(sales.credit_sales || 0),
+    });
+  });
+
+  router.get('/daily-sessions/history', requirePerm('reports'), (req: AuthedRequest, res: Response) => {
+    const rows = getDb().prepare(
+      `SELECT ds.*, u.full_name as opened_by_name, cu.full_name as closed_by_name
+       FROM daily_sessions ds
+       LEFT JOIN users u ON u.id=ds.opened_by
+       LEFT JOIN users cu ON cu.id=ds.closed_by
+       ORDER BY ds.business_date DESC LIMIT 90`
+    ).all() as Array<Record<string, unknown>>;
+    res.json(rows.map((r) => ({ ...mapDailySession(r), openedByName: r.opened_by_name || '', closedByName: r.closed_by_name || '' })));
+  });
+
+  router.post('/daily-sessions/open', (req: AuthedRequest, res: Response) => {
+    const openingCash = Number(req.body?.openingCashPaisas);
+    if (!Number.isSafeInteger(openingCash) || openingCash < 0) {
+      res.status(400).json({ error: 'Enter a valid opening cash amount.' });
+      return;
+    }
+    const db = getDb();
+    const date = getBusinessDate();
+    const existing = db.prepare('SELECT status FROM daily_sessions WHERE business_date = ?').get(date) as { status: string } | undefined;
+    if (existing) {
+      res.status(409).json({ error: existing.status === 'OPEN' ? 'Today is already open.' : 'Today has already been closed. Ask an Administrator to review the day.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const result = db.prepare(
+      `INSERT INTO daily_sessions (business_date, opening_cash_paisas, opened_at, opened_by, opening_notes)
+       VALUES (?, ?, ?, ?, ?)`
+    ).run(date, openingCash, now, req.user!.id, String(req.body?.notes || '').trim());
+    writeAuditLog(db, req.user!.id, req.user!.username, 'OPEN_DAILY_SESSION', 'daily_session', Number(result.lastInsertRowid), `Opened ${date} with Rs. ${(openingCash / 100).toFixed(2)}`);
+    res.status(201).json({ ok: true, session: mapDailySession(db.prepare('SELECT * FROM daily_sessions WHERE id = ?').get(Number(result.lastInsertRowid)) as Record<string, unknown>) });
+  });
+
+  router.post('/daily-sessions/close', (req: AuthedRequest, res: Response) => {
+    const actual = Number(req.body?.actualCashPaisas);
+    if (!Number.isSafeInteger(actual) || actual < 0) {
+      res.status(400).json({ error: 'Enter a valid counted cash amount.' });
+      return;
+    }
+    const db = getDb();
+    const date = getBusinessDate();
+    const row = db.prepare('SELECT * FROM daily_sessions WHERE business_date = ?').get(date) as Record<string, unknown> | undefined;
+    if (!row || row.status !== 'OPEN') {
+      res.status(409).json({ error: 'There is no open session to close.' });
+      return;
+    }
+    const movements = db.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END),0) as net
+       FROM cashbook WHERE payment_method='CASH' AND created_at >= ?`
+    ).get(String(row.opened_at)) as { net: number };
+    const expected = Number(row.opening_cash_paisas) + Number(movements.net || 0);
+    const difference = actual - expected;
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE daily_sessions SET status='CLOSED', closing_expected_paisas=?, closing_actual_paisas=?,
+       closing_difference_paisas=?, closed_at=?, closed_by=?, closing_notes=? WHERE id=? AND status='OPEN'`
+    ).run(expected, actual, difference, now, req.user!.id, String(req.body?.notes || '').trim(), Number(row.id));
+    writeAuditLog(db, req.user!.id, req.user!.username, 'CLOSE_DAILY_SESSION', 'daily_session', Number(row.id), `Closed ${date}; expected Rs. ${(expected / 100).toFixed(2)}, counted Rs. ${(actual / 100).toFixed(2)}, difference Rs. ${(difference / 100).toFixed(2)}`);
+    res.json({ ok: true, expectedCashPaisas: expected, actualCashPaisas: actual, differencePaisas: difference });
+  });
+
   // --- POS SALE COMPLETION ---
   router.post('/sales', requirePerm('pos'), (req: AuthedRequest, res: Response) => {
     const body = req.body as {
@@ -1013,6 +1134,12 @@ export function createApiRouter(): express.Router {
 
     if (!Array.isArray(body.items) || body.items.length === 0) {
       res.status(400).json({ error: 'Cart is empty.' });
+      return;
+    }
+
+    const activeSession = getDb().prepare('SELECT id FROM daily_sessions WHERE business_date = ? AND status = 'OPEN'').get(getBusinessDate());
+    if (!activeSession) {
+      res.status(409).json({ error: 'Daily opening is required. Open today and enter the opening cash before making any sale.' });
       return;
     }
 
