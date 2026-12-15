@@ -76,9 +76,15 @@ public class DesktopApp extends Application {
         PasswordField p=new PasswordField(); p.setText("admin123"); p.setPromptText("Password");
         Label msg=new Label("Default: admin / admin123 • Change it after sign-in");
         Button go=primary("SIGN IN");
-        Runnable auth=()->{try(PreparedStatement st=db.prepareStatement("SELECT role FROM users WHERE username=? AND password=?")){
-            st.setString(1,u.getText().trim());st.setString(2,p.getText());
-            try(ResultSet rs=st.executeQuery()){if(rs.next()){username=u.getText().trim();role=rs.getString(1); main();}else msg.setText("Invalid login details");}
+        Runnable auth=()->{try(PreparedStatement st=db.prepareStatement("SELECT role,password FROM users WHERE username=?")){
+            st.setString(1,u.getText().trim());
+            try(ResultSet rs=st.executeQuery()){if(rs.next()){
+                String stored=rs.getString("password");String entered=p.getText();
+                if(stored!=null && (stored.equals(hashPassword(entered)) || stored.equals(entered))){
+                    if(!stored.startsWith("SHA256:"))try(PreparedStatement up=db.prepareStatement("UPDATE users SET password=? WHERE username=?")){up.setString(1,hashPassword(entered));up.setString(2,u.getText().trim());up.executeUpdate();}
+                    username=u.getText().trim();role=rs.getString("role");main();
+                }else msg.setText("Invalid login details");
+            }else msg.setText("Invalid login details");}
         }catch(Exception ex){msg.setText(ex.getMessage());}};
         go.setOnAction(e->auth.run()); p.setOnAction(e->auth.run());
         box.getChildren().addAll(brand,sub,u,p,go,msg);
@@ -295,6 +301,13 @@ public class DesktopApp extends Application {
         try(InputStream in=new FileInputStream(new File(System.getenv("APPDATA"),"AlDawaMedicos\\al_dawa_medicos.db"));OutputStream os=new FileOutputStream(out)){byte[] b=new byte[8192];int n;while((n=in.read(b))>0)os.write(b,0,n);}
     }
 
+
+    private String hashPassword(String value) throws Exception {
+        byte[] bytes=java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8"));
+        StringBuilder out=new StringBuilder("SHA256:");
+        for(byte b:bytes)out.append(String.format(Locale.US,"%02x",b&0xff));
+        return out.toString();
+    }
     private String join(String[] a){StringBuilder b=new StringBuilder();for(int i=0;i<a.length;i++){if(i>0)b.append(",");b.append(a[i]);}return b.toString();}\n    private GridPane grid(){GridPane g=new GridPane();g.setHgap(10);g.setVgap(10);g.setPadding(new Insets(10));for(int i=0;i<6;i++)g.getColumnConstraints().add(new ColumnConstraints(150));return g;}
     private double num(TextField f){return Double.parseDouble(f.getText().trim());}
     private String setting(String k,String d){try(PreparedStatement p=db.prepareStatement("SELECT v FROM settings WHERE k=?")){p.setString(1,k);try(ResultSet r=p.executeQuery()){return r.next()?r.getString(1):d;}}catch(Exception e){return d;}}
