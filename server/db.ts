@@ -856,6 +856,20 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_daily_sessions_status ON daily_sessions(status, business_date);
     `,
   },
+,
+  {
+    version: 5,
+    name: 'configurable_medicine_selling_units',
+    sql: `
+      ALTER TABLE medicines ADD COLUMN base_unit_name TEXT NOT NULL DEFAULT 'Tablet';
+      ALTER TABLE medicines ADD COLUMN unit2_enabled INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE medicines ADD COLUMN unit2_name TEXT NOT NULL DEFAULT 'Strip';
+      ALTER TABLE medicines ADD COLUMN unit2_factor INTEGER NOT NULL DEFAULT 10;
+      ALTER TABLE medicines ADD COLUMN unit3_enabled INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE medicines ADD COLUMN unit3_name TEXT NOT NULL DEFAULT 'Box';
+      ALTER TABLE medicines ADD COLUMN unit3_factor INTEGER NOT NULL DEFAULT 10;
+    `,
+  }
 ];
 
 function runMigrations(db: DbLike): void {
