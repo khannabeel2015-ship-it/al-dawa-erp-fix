@@ -1037,9 +1037,7 @@ export function createApiRouter(): express.Router {
     ).get(String(row.opened_at)) as { cash_in: number; cash_out: number };
     const sales = db.prepare(
       `SELECT COALESCE(SUM(grand_total_paisas),0) as total,
-              COALESCE(SUM(CASE WHEN payment_method='CASH' THEN paid_paisas-change_paisas
-                                WHEN payment_method='SPLIT' THEN json_extract(payment_split_json, '$.cashPaisas')
-                                ELSE 0 END),0) as cash_sales,
+              COALESCE(SUM(CASE WHEN payment_method='CASH' THEN paid_paisas-change_paisas ELSE 0 END),0) as cash_sales,
               COALESCE(SUM(credit_paisas),0) as credit_sales
        FROM sales WHERE created_at >= ?`
     ).get(String(row.opened_at)) as { total: number; cash_sales: number; credit_sales: number };
