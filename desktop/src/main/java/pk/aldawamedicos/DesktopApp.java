@@ -154,7 +154,7 @@ public class DesktopApp extends Application {
     }
 
 
-    private String csvValue(String s){return "\\""+(s==null?"":s.replace("\\"","\\"\\""))+"\\"";}
+    private String csvValue(String s){return "\"" + (s==null?"":s.replace("\"","\"\"")) + "\"";}
     private java.util.List<String> parseCsv(String line){
         java.util.List<String> out=new ArrayList<String>();StringBuilder b=new StringBuilder();boolean quoted=false;
         for(int i=0;i<line.length();i++){char ch=line.charAt(i);if(ch=='"'){if(quoted&&i+1<line.length()&&line.charAt(i+1)=='"'){b.append('"');i++;}else quoted=!quoted;}else if(ch==','&&!quoted){out.add(b.toString());b.setLength(0);}else b.append(ch);}
