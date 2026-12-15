@@ -654,7 +654,7 @@ export function createApiRouter(): express.Router {
         const openBatchNo = String(body.openingBatchNumber || '').trim();
         const openExpiry = String(body.openingExpiryDate || '').trim();
         if (openQtyBoxes > 0 && openBatchNo && openExpiry) {
-          const basePerBox = boxToStrip * stripToTablet;
+          const basePerBox = unit3Enabled ? boxToStrip * stripToTablet : unit2Enabled ? stripToTablet : 1;
           const qtyBase = Math.round(openQtyBoxes * basePerBox);
           const costBox = Math.round(Number(body.purchasePricePaisas || 0));
           const costPerBaseX100 = Math.round((costBox * 100) / basePerBox);
