@@ -4,11 +4,13 @@ import type { AppSettings, Sale } from '../types';
 
 interface ReceiptModalProps {
   sale: Sale;
+  previousBalancePaisas: number;
   settings: AppSettings;
   onClose: () => void;
 }
 
-export function ReceiptModal({ sale, settings, onClose }: ReceiptModalProps) {
+export function ReceiptModal({ sale, previousBalancePaisas, settings, onClose }: ReceiptModalProps) {
+  const totalCustomerBalancePaisas = previousBalancePaisas + sale.creditPaisas;
   const is58 = settings.receiptSize === '58mm';
 
   const handlePrint = () => {
@@ -80,6 +82,10 @@ export function ReceiptModal({ sale, settings, onClose }: ReceiptModalProps) {
                 <span className="truncate max-w-[160px] text-right">{sale.customerName}</span>
               </div>
               <div className="flex justify-between">
+                <span>Old Balance:</span>
+                <span className="text-right">{formatPkr(previousBalancePaisas)}</span>
+              </div>
+              <div className="flex justify-between">
                 <span>Cashier:</span>
                 <span className="truncate max-w-[160px] text-right">{sale.cashierName}</span>
               </div>
@@ -144,11 +150,15 @@ export function ReceiptModal({ sale, settings, onClose }: ReceiptModalProps) {
                 </div>
               )}
               {sale.creditPaisas > 0 && (
-                <div className="flex justify-between font-bold">
-                  <span>Remaining Credit:</span>
+                <div className="flex justify-between">
+                  <span>Udhar on This Bill:</span>
                   <span>{formatPkr(sale.creditPaisas)}</span>
                 </div>
               )}
+              <div className="flex justify-between font-bold border-t border-dashed border-slate-400 pt-1 mt-1">
+                <span>New Customer Balance:</span>
+                <span>{formatPkr(totalCustomerBalancePaisas)}</span>
+              </div>
             </div>
 
             <div className="text-center border-t border-dashed border-slate-400 mt-2 pt-2 text-[9px] text-slate-700">
