@@ -1,7 +1,7 @@
 {
-  "name": "react-example",
+  "name": "al-dawa-medicos",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -10,7 +10,8 @@
     "build:win7": "node scripts/build-win7.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "desktop:build": "npm run build && electron-builder --win zip --x64"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -35,6 +36,35 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "@types/express": "^4.17.21",
+    "electron": "21.4.4",
+    "electron-builder": "24.13.3"
+  },
+  "main": "desktop-electron/main.cjs",
+  "build": {
+    "appId": "pk.aldawamedicos.desktop",
+    "productName": "Al-Dawa Medicos",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop-electron/**/*",
+      "dist/**/*",
+      "win7-dist/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Al-Dawa-Medicos-Original-UI-Windows7-${version}.${ext}"
+    },
+    "electronVersion": "21.4.4"
   }
 }
