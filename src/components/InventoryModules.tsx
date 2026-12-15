@@ -111,6 +111,13 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   }, [mode]);
 
   useEffect(() => {
+    const batch = batches.find((b) => String(b.id) === adjBatchId);
+    const med = medicines.find((m) => m.id === batch?.medicineId);
+    const enabled = getEnabledUnits(med);
+    if (!enabled.includes(adjUnit)) setAdjUnit(enabled[0]);
+  }, [adjBatchId, batches, medicines, adjUnit]);
+
+  useEffect(() => {
     if (mode === 'stock') {
       if (initialSubTab === 'BATCHES' || initialSubTab === 'EXPIRY' || initialSubTab === 'ADJUSTMENT' || initialSubTab === 'STOCK') {
         setStockTab(initialSubTab);
