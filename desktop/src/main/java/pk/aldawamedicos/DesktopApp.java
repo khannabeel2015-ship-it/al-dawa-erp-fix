@@ -147,7 +147,7 @@ public class DesktopApp extends Application {
         TableView<String[]> lines=new TableView<String[]>();lines.setPrefHeight(300);
         String[] cols={"Medicine","Unit","Qty","Price","Total"};
         for(int i=0;i<cols.length;i++){final int ix=i;TableColumn<String[],String> c=new TableColumn<String[],String>(cols[i]);c.setCellValueFactory(d->new javafx.beans.property.SimpleStringProperty(d.getValue()[ix]));c.setPrefWidth(i==0?300:120);lines.getColumns().add(c);}
-        Label total=new Label("Total: Rs 0.00");total.setFont(Font.font(22));TextField discount=new TextField("0");discount.setPrefWidth(90);TextField paid=new TextField("0");paid.setPrefWidth(110);
+        Label total=new Label("Total: Rs 0.00");total.setFont(Font.font(22));TextField discount=new TextField("0");discount.setPrefWidth(90);discount.setPromptText("Discount %");TextField paid=new TextField("0");paid.setPrefWidth(110);
         ComboBox<String> customer=new ComboBox<String>();customer.setEditable(true);customer.getItems().add("Walk-in");
         try(Statement s=db.createStatement();ResultSet r=s.executeQuery("SELECT name FROM customers ORDER BY name")){while(r.next())customer.getItems().add(r.getString(1));}catch(Exception ignored){}
         customer.setValue("Walk-in");
@@ -168,7 +168,7 @@ public class DesktopApp extends Application {
         remove.setOnAction(e->{int i=lines.getSelectionModel().getSelectedIndex();if(i>=0){cart.remove(i);refresh.run();}});
         Runnable checkout=()->checkout(customer.getValue(),discount.getText(),paid.getText(),false);
         complete.setOnAction(e->checkout.run());print.setOnAction(e->checkout(customer.getValue(),discount.getText(),paid.getText(),true));
-        HBox pay=new HBox(10,new Label("Customer"),customer,new Label("Discount Rs"),discount,new Label("Paid Rs"),paid,remove);
+        HBox pay=new HBox(10,new Label("Customer"),customer,new Label("Discount %"),discount,new Label("Paid Rs"),paid,remove);
         content.getChildren().addAll(entry,lines,pay,total,new HBox(10,complete,print));
         stage.getScene().setOnKeyPressed(e->{if(e.getCode()==javafx.scene.input.KeyCode.F2)search.requestFocus();});
         search.requestFocus();
@@ -178,8 +178,9 @@ public class DesktopApp extends Application {
         if(cart.isEmpty()){alert("Empty cart","Add at least one medicine.");return;}
         try{
             double sub=0;for(CartLine l:cart)sub+=l.total();
-            double disc=Double.parseDouble(discountText);double max=setting("max_discount","10");
-            if(disc<0||disc>sub*Double.parseDouble(max)/100.0)throw new Exception("Discount exceeds maximum allowed ("+max+"%).");
+            double discountPercent=Double.parseDouble(discountText);double max=Double.parseDouble(setting("max_discount","10"));
+            if(discountPercent<0||discountPercent>max)throw new Exception("Discount exceeds maximum allowed ("+max+"%).");
+            double disc=sub*discountPercent/100.0;
             double total=sub-disc, received=Double.parseDouble(paidText);if(received<0)throw new Exception("Invalid paid amount");
             long cid=0;if(customer!=null&&!customer.equals("Walk-in")&&!customer.trim().isEmpty())try(PreparedStatement p=db.prepareStatement("SELECT id FROM customers WHERE name=?")){p.setString(1,customer);try(ResultSet r=p.executeQuery()){if(r.next())cid=r.getLong(1);}}
             db.setAutoCommit(false);
@@ -192,9 +193,9 @@ public class DesktopApp extends Application {
                 try(PreparedStatement p=db.prepareStatement("INSERT INTO sale_items(sale_id,medicine_id,name,unit,qty,base_qty,price,total) VALUES(?,?,?,?,?,?,?,?)")){p.setLong(1,sid);p.setInt(2,l.id);p.setString(3,l.name);p.setString(4,l.unit);p.setInt(5,l.qty);p.setInt(6,l.baseQty);p.setDouble(7,l.price);p.setDouble(8,l.total());p.executeUpdate();}
             }
             if(cid>0){try(PreparedStatement p=db.prepareStatement("UPDATE customers SET balance=balance+? WHERE id=?")){p.setDouble(1,Math.max(0,total-received));p.setLong(2,cid);p.executeUpdate();}}
+            if(received>0){try(PreparedStatement cash=db.prepareStatement("INSERT INTO cashbook(date,description,kind,amount) VALUES(date('now','localtime'),?,'IN',?)")){cash.setString(1,"Sale "+invoice);cash.setDouble(2,Math.min(received,total));cash.executeUpdate();}}
             db.commit();db.setAutoCommit(true);cart.clear();page("Point of Sale");backupQuiet();
             if(doPrint)printReceipt(invoice,total,disc,received);
-            alert("Sale completed","Invoice "+invoice+"\nTotal Rs "+total+"\nChange Rs "+Math.max(0,received-total));
         }catch(Exception ex){try{db.rollback();db.setAutoCommit(true);}catch(Exception ignored){}alert("Sale failed",ex.getMessage());}
     }
 
