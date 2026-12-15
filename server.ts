@@ -14,11 +14,13 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
 
   app.use('/api', createApiRouter());
+  app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
-  const primaryDist = path.resolve(process.cwd(), 'dist');
-  const win7Public = path.resolve(process.cwd(), 'win7-dist', 'public');
+  const appRoot = path.resolve(process.env.ALDAWA_APP_ROOT || process.cwd());
+  const primaryDist = path.resolve(appRoot, 'dist');
+  const win7Public = path.resolve(appRoot, 'win7-dist', 'public');
   const distDir = fs.existsSync(primaryDist) ? primaryDist : win7Public;
-  const hasVite = fs.existsSync(path.resolve(process.cwd(), 'node_modules', 'vite'));
+  const hasVite = fs.existsSync(path.resolve(appRoot, 'node_modules', 'vite'));
   const isProd = (process.env.NODE_ENV === 'production' || !hasVite) && fs.existsSync(distDir);
 
   if (!isProd && hasVite) {
@@ -36,7 +38,7 @@ async function startServer() {
   }
 
   const PORT = Number(process.env.PORT || 3000);
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, '127.0.0.1', () => {
     console.log(`Al-Dawa Medicos POS & ERP server listening on port ${PORT}`);
   });
 }

@@ -4,8 +4,8 @@ import { createRequire } from 'module';
 import initSqlJs from 'sql.js';
 import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const BACKUP_DIR = path.resolve(process.cwd(), 'backups');
+const DATA_DIR = path.resolve(process.env.ALDAWA_DATA_DIR || path.join(process.cwd(), 'data'));
+const BACKUP_DIR = path.resolve(process.env.ALDAWA_BACKUP_DIR || path.join(process.cwd(), 'backups'));
 export const DB_PATH = path.join(DATA_DIR, 'al_dawa_medicos.db');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });

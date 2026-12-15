@@ -1,0 +1,38 @@
+name: Original UI Windows Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - original-ui-windows-desktop
+    paths:
+      - 'src/**'
+      - 'server/**'
+      - 'server.ts'
+      - 'scripts/**'
+      - 'desktop-electron/**'
+      - 'package.json'
+      - 'vite.config.ts'
+      - '.github/workflows/original-ui-desktop.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build original React UI and Windows 7 server bundle
+        run: npm run build
+      - name: Package native desktop app
+        run: npx electron-builder --win zip --x64
+      - name: Upload desktop package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Al-Dawa-Medicos-Original-UI-Windows-Desktop
+          path: release/*.zip
+          if-no-files-found: error
+          retention-days: 30
