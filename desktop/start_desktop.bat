@@ -2,17 +2,21 @@
 setlocal
 cd /d "%~dp0"
 title AL-DAWA MEDICOS DESKTOP
+if exist "runtime\bin\java.exe" (
+  "runtime\bin\java.exe" -jar "al-dawa-desktop-1.0.0.jar"
+  if errorlevel 1 pause
+  exit /b
+)
 where java >nul 2>nul
 if errorlevel 1 (
-  echo Java 8 was not found. Install a Windows 7-compatible Java 8 runtime with JavaFX.
+  echo Bundled Java runtime is missing and Java was not found on this PC.
   pause
   exit /b 1
 )
-if not exist "target\al-dawa-desktop-1.0.0.jar" (
-  echo Desktop application has not been built yet.
-  echo On a developer PC, run: mvn clean package
+if not exist "al-dawa-desktop-1.0.0.jar" (
+  echo Application JAR is missing.
   pause
   exit /b 1
 )
-java -jar "target\al-dawa-desktop-1.0.0.jar"
+java -jar "al-dawa-desktop-1.0.0.jar"
 if errorlevel 1 pause
