@@ -344,37 +344,76 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     );
   };
 
+  const parseCsvText = (input: string): Array<Record<string, string>> => {
+    const matrix: string[][] = [];
+    let row: string[] = [];
+    let cell = '';
+    let quoted = false;
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+      if (ch === '"') {
+        if (quoted && input[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          quoted = !quoted;
+        }
+      } else if (ch === ',' && !quoted) {
+        row.push(cell);
+        cell = '';
+      } else if ((ch === '\n' || ch === '\r') && !quoted) {
+        if (ch === '\r' && input[i + 1] === '\n') i++;
+        row.push(cell);
+        if (row.some((value) => value.trim() !== '')) matrix.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+    row.push(cell);
+    if (row.some((value) => value.trim() !== '')) matrix.push(row);
+    if (matrix.length < 2) return [];
+    const headers = matrix[0].map((header) => header.trim().replace(/^\uFEFF/, ''));
+    return matrix.slice(1).map((values) => {
+      const result: Record<string, string> = {};
+      headers.forEach((header, index) => { result[header] = (values[index] || '').trim(); });
+      return result;
+    });
+  };
+
   const handleCsvFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const lines = text.split(/\r?\n/).filter((l) => l.trim());
-    if (lines.length < 2) {
-      setErr('CSV file must include a header row and at least one medicine row.');
-      return;
+    try {
+      const rows = parseCsvText(await file.text());
+      if (!rows.length) {
+        setErr('CSV file must include a header row and at least one medicine row.');
+        return;
+      }
+      setErr('');
+      setCsvPreviewRows(rows);
+    } catch (error) {
+      setErr((error as Error).message || 'Could not read this CSV file.');
+    } finally {
+      e.target.value = '';
     }
-    const headers = lines[0].split(',').map((h) => h.trim());
-    const rows = lines.slice(1).map((line) => {
-      const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
-      const obj: Record<string, string> = {};
-      headers.forEach((h, i) => {
-        obj[h] = cols[i] || '';
-      });
-      return obj;
-    });
-    setCsvPreviewRows(rows);
-    e.target.value = '';
   };
 
   const handleConfirmCsvImport = async () => {
     if (!csvPreviewRows) return;
-    const res = await apiFetch<{ imported: number; skipped: number }>('/api/medicines/import-csv', {
-      method: 'POST',
-      body: JSON.stringify({ rows: csvPreviewRows }),
-    });
-    setCsvPreviewRows(null);
-    setMsg(`CSV Import completed: ${res.imported} imported, ${res.skipped} skipped.`);
-    await loadData();
+    setErr('');
+    try {
+      const res = await apiFetch<{ imported: number; skipped: number; autoBarcodes?: number; inactive?: number }>('/api/medicines/import-csv', {
+        method: 'POST',
+        body: JSON.stringify({ rows: csvPreviewRows }),
+      });
+      setCsvPreviewRows(null);
+      setMsg(\`Import completed: \${res.imported} imported, \${res.skipped} skipped, \${res.autoBarcodes || 0} internal barcodes generated, \${res.inactive || 0} set inactive (missing selling price).\`);
+      await loadData();
+    } catch (error) {
+      setErr((error as Error).message || 'Medicine import failed.');
+    }
   };
 
   const handleExpiryAction = async (batchId: number, action: 'QUARANTINE' | 'WRITEOFF') => {
@@ -534,7 +573,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#E2E8F0] rounded bg-white hover:bg-[#F3F5F9] cursor-pointer">
                     <Upload className="w-3.5 h-3.5" />
                     Import CSV
-                    <input type="file" accept=".csv" onChange={handleCsvFileSelect} className="hidden" />
+                    <input type="file" accept=".csv,text/csv" onChange={handleCsvFileSelect} className="hidden" />
                   </label>
                   <button
                     type="button"
@@ -886,7 +925,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#172B4D]/45 p-4">
           <div className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col">
             <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#172B4D]">Preview CSV Import ({csvPreviewRows.length} rows)</h3>
+              <h3 className="text-sm font-bold text-[#172B4D]">Preview Medicine Import ({csvPreviewRows.length} rows)</h3>
               <button type="button" onClick={() => setCsvPreviewRows(null)} className="text-xs text-[#64748B] cursor-pointer">
                 Cancel (Esc)
               </button>
@@ -897,8 +936,8 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   <tr>
                     <th className="text-left px-2.5 py-2">Name</th>
                     <th className="text-left px-2.5 py-2">Generic</th>
-                    <th className="text-left px-2.5 py-2">Barcode</th>
-                    <th className="text-right px-2.5 py-2">Box Price</th>
+                    <th className="text-left px-2.5 py-2">Selling units</th>
+                    <th className="text-right px-2.5 py-2">Base price</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
@@ -906,8 +945,8 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     <tr key={i}>
                       <td className="px-2.5 py-1.5 font-medium">{r.name || r.Name || '-'}</td>
                       <td className="px-2.5 py-1.5 text-[#64748B]">{r.genericName || r.generic_name || '-'}</td>
-                      <td className="px-2.5 py-1.5 font-mono">{r.barcode || r.Barcode || '-'}</td>
-                      <td className="px-2.5 py-1.5 text-right font-mono">{r.boxPrice || '-'}</td>
+                      <td className="px-2.5 py-1.5">{r.baseUnitName || r.unit1_name || r.dosageForm || 'Tablet'}{(r.unit2Enabled === '1' || r.unit2_enabled === '1') ? ' / Strip' : ''}{(r.unit3Enabled === '1' || r.unit3_enabled === '1') ? ' / Box' : ''}</td>
+                      <td className="px-2.5 py-1.5 text-right font-mono">{r.tabletPrice || r.tablet_price || r.stripPrice || r.strip_price || r.boxPrice || r.box_price || '0'}</td>
                     </tr>
                   ))}
                 </tbody>
