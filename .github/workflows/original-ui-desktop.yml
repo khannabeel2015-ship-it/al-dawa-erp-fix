@@ -37,7 +37,7 @@ jobs:
       - name: Package native desktop app
         run: npx electron-builder --win zip --x64
       - name: Upload desktop package
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: Al-Dawa-Medicos-Original-UI-Windows-Desktop
           path: release/*.zip
