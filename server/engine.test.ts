@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { replaceDatabaseFile } from './db.ts';
 import {
   getActiveSqliteDriver,
   getDb,
@@ -69,5 +73,63 @@ test('Windows 7 sql.js driver starts clean and transaction rollback works', asyn
   } finally {
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
+  }
+});
+
+test('Windows-style database replacement safely replaces an existing SQLite file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-replace-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  const originalRename = fs.renameSync;
+
+  try {
+    fs.writeFileSync(database, 'old-valid-database');
+    fs.writeFileSync(temp, 'new-valid-database');
+
+    // Simulate Windows refusing POSIX-style rename-over-existing-file.
+    fs.renameSync = ((source: fs.PathLike, destination: fs.PathLike) => {
+      if (String(source) === temp && String(destination) === database && fs.existsSync(database)) {
+        const error = new Error('Windows cannot replace an existing file with rename') as NodeJS.ErrnoException;
+        error.code = 'EPERM';
+        throw error;
+      }
+      return originalRename(source, destination);
+    }) as typeof fs.renameSync;
+
+    replaceDatabaseFile(temp, database);
+    assert.equal(fs.readFileSync(database, 'utf8'), 'new-valid-database');
+    assert.equal(fs.existsSync(`${database}.previous`), false);
+    assert.equal(fs.existsSync(temp), false);
+  } finally {
+    fs.renameSync = originalRename;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Failed Windows-style database replacement restores the previous database', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-rollback-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  const originalRename = fs.renameSync;
+
+  try {
+    fs.writeFileSync(database, 'old-valid-database');
+    fs.writeFileSync(temp, 'new-database-that-cannot-be-installed');
+
+    fs.renameSync = ((source: fs.PathLike, destination: fs.PathLike) => {
+      if (String(source) === temp && String(destination) === database) {
+        const error = new Error('Simulated Windows file replacement failure') as NodeJS.ErrnoException;
+        error.code = 'EPERM';
+        throw error;
+      }
+      return originalRename(source, destination);
+    }) as typeof fs.renameSync;
+
+    assert.throws(() => replaceDatabaseFile(temp, database), /Simulated Windows file replacement failure/);
+    assert.equal(fs.readFileSync(database, 'utf8'), 'old-valid-database');
+    assert.equal(fs.existsSync(`${database}.previous`), false);
+  } finally {
+    fs.renameSync = originalRename;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
