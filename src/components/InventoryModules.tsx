@@ -85,8 +85,8 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const [adjQty, setAdjQty] = useState('1');
   const [adjReason, setAdjReason] = useState('');
 
-  const recalculateRetailUnitPrices = (current: typeof medForm) => {
-    if (!autoUnitPrices) return current;
+  const recalculateRetailUnitPrices = (current: typeof medForm, force = false) => {
+    if (!autoUnitPrices && !force) return current;
     const largestPrice = current.unit3Enabled ? current.boxPrice : current.unit2Enabled ? current.stripPrice : current.tabletPrice;
     if (largestPrice.trim() === '' || !Number.isFinite(Number(largestPrice))) return current;
     const price = Number(largestPrice);
@@ -1005,7 +1005,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
               <section className="border-t border-[#E2E8F0] pt-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div><h4 className="font-bold text-[#172B4D]">Prices (PKR)</h4><p className="text-[11px] text-[#64748B]">Enter purchase and retail price for the largest enabled unit. Smaller retail prices are calculated automatically.</p></div>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#3978D5]"><input type="checkbox" checked={autoUnitPrices} onChange={(e) => { const enabled = e.target.checked; setAutoUnitPrices(enabled); if (enabled) setMedForm(current => recalculateRetailUnitPrices(current)); }} /> Auto prices</label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#3978D5]"><input type="checkbox" checked={autoUnitPrices} onChange={(e) => { const enabled = e.target.checked; setAutoUnitPrices(enabled); if (enabled) setMedForm(current => recalculateRetailUnitPrices(current, true)); }} /> Auto prices</label>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
