@@ -20,7 +20,7 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
 function log(message) {
-  try { fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\\r\\n`); } catch (_) {}
+  try { fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\r\n`); } catch (_) {}
 }
 
 function waitForServer(timeoutMs) {
@@ -211,7 +211,7 @@ if (hasSingleInstanceLock) {
       createWindow();
     } catch (error) {
       log(`Startup failure: ${error.stack || error.message || error}`);
-      dialog.showErrorBox('Al-Dawa Medicos could not start', `${String(error.message || error)}\\n\\nDiagnostic log: ${LOG_FILE}`);
+      dialog.showErrorBox('Al-Dawa Medicos could not start', `${String(error.message || error)}\n\nDiagnostic log: ${LOG_FILE}`);
       app.quit();
     }
   });
