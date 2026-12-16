@@ -71,6 +71,53 @@ function sanitizeParams(params: unknown[]): Array<string | number | Uint8Array |
   });
 }
 
+/**
+ * Windows does not reliably allow rename(temp, existingDatabase) to replace an
+ * existing file. Keep a recoverable previous copy while swapping the database.
+ * This also recovers safely if Windows shuts down between the two renames.
+ */
+export function recoverDatabaseFile(filePath: string): void {
+  const previousPath = `${filePath}.previous`;
+  const tempPath = `${filePath}.tmp`;
+
+  if (!fs.existsSync(filePath) && fs.existsSync(previousPath)) {
+    fs.renameSync(previousPath, filePath);
+  } else if (fs.existsSync(filePath) && fs.existsSync(previousPath)) {
+    fs.unlinkSync(previousPath);
+  }
+
+  // A temp file is never considered committed unless it was renamed into place.
+  if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+}
+
+export function replaceDatabaseFile(tempPath: string, filePath: string): void {
+  try {
+    fs.renameSync(tempPath, filePath);
+    return;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!fs.existsSync(filePath) || !['EPERM', 'EEXIST', 'ENOTEMPTY'].includes(String(code))) {
+      throw error;
+    }
+  }
+
+  const previousPath = `${filePath}.previous`;
+  if (fs.existsSync(previousPath)) fs.unlinkSync(previousPath);
+  fs.renameSync(filePath, previousPath);
+
+  try {
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    // Restore the last known-good database if the new file could not be installed.
+    if (!fs.existsSync(filePath) && fs.existsSync(previousPath)) {
+      fs.renameSync(previousPath, filePath);
+    }
+    throw error;
+  }
+
+  if (fs.existsSync(previousPath)) fs.unlinkSync(previousPath);
+}
+
 class SqlJsDbAdapter implements DbLike {
   private raw: SqlJsDatabase;
   private filePath: string | null;
@@ -79,6 +126,7 @@ class SqlJsDbAdapter implements DbLike {
 
   constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
     this.filePath = filePath;
+    if (filePath) recoverDatabaseFile(filePath);
     if (initialBytes) {
       this.raw = new SQL.Database(initialBytes);
     } else if (filePath && fs.existsSync(filePath)) {
@@ -94,7 +142,7 @@ class SqlJsDbAdapter implements DbLike {
     const bytes = Buffer.from(this.raw.export());
     const tmpPath = `${this.filePath}.tmp`;
     fs.writeFileSync(tmpPath, bytes);
-    fs.renameSync(tmpPath, this.filePath);
+    replaceDatabaseFile(tmpPath, this.filePath);
   }
 
   exportBytes(): Buffer {
