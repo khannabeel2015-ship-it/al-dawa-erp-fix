@@ -651,17 +651,17 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                           {u.active ? 'Active' : 'Disabled'}
                         </td>
                         <td className="px-4 py-2.5 text-right">
-                          <div className="inline-flex items-center gap-2">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
                             {u.username !== 'admin' && u.active && (
-                              <button type="button" onClick={() => void handleEditUser(u)} className="text-[#3978D5] hover:underline cursor-pointer">Edit</button>
+                              <button type="button" onClick={() => void handleEditUser(u)} className="inline-flex items-center px-2.5 py-1 rounded border border-[#3978D5] bg-[#EFF6FF] text-[#1D4ED8] font-semibold hover:bg-[#DBEAFE] cursor-pointer">Edit User</button>
                             )}
                             {u.username !== 'admin' && (
-                              <button type="button" onClick={() => void handleToggleUserActive(u)} className="text-[#64748B] hover:underline cursor-pointer">
+                              <button type="button" onClick={() => void handleToggleUserActive(u)} className="px-2 py-1 text-[#64748B] hover:underline cursor-pointer">
                                 {u.active ? 'Disable' : 'Enable'}
                               </button>
                             )}
                             {u.username !== 'admin' && u.active && (
-                              <button type="button" onClick={() => void handleDeleteUser(u)} className="text-[#DC2626] hover:underline cursor-pointer">Delete</button>
+                              <button type="button" onClick={() => void handleDeleteUser(u)} className="px-2 py-1 text-[#DC2626] hover:underline cursor-pointer">Delete</button>
                             )}
                           </div>
                         </td>
