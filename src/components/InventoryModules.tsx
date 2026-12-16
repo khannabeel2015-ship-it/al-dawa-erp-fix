@@ -85,6 +85,23 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const [adjQty, setAdjQty] = useState('1');
   const [adjReason, setAdjReason] = useState('');
 
+  const recalculateRetailUnitPrices = (current: typeof medForm) => {
+    if (!autoUnitPrices) return current;
+    const largestPrice = current.unit3Enabled ? current.boxPrice : current.unit2Enabled ? current.stripPrice : current.tabletPrice;
+    if (largestPrice.trim() === '' || !Number.isFinite(Number(largestPrice))) return current;
+    const price = Number(largestPrice);
+    if (current.unit3Enabled) {
+      const outer = Math.max(1, Number(current.unit3Factor) || 1);
+      const inner = Math.max(1, Number(current.unit2Factor) || 1);
+      return { ...current, stripPrice: (price / outer).toFixed(2), tabletPrice: (price / (outer * inner)).toFixed(2) };
+    }
+    if (current.unit2Enabled) {
+      const inner = Math.max(1, Number(current.unit2Factor) || 1);
+      return { ...current, tabletPrice: (price / inner).toFixed(2) };
+    }
+    return current;
+  };
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const medNameInputRef = useRef<HTMLInputElement>(null);
   const medFormRef = useRef<HTMLFormElement>(null);
@@ -976,11 +993,11 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   </div>
                   <div className="rounded-md border border-[#E2E8F0] p-2">
                     <label className="flex items-center gap-2 font-semibold text-[#172B4D] mb-2"><input type="checkbox" checked={medForm.unit2Enabled} onChange={(e) => setMedForm({ ...medForm, unit2Enabled: e.target.checked, unit3Enabled: e.target.checked ? medForm.unit3Enabled : false })} /> Second unit</label>
-                    {medForm.unit2Enabled ? <><input value={medForm.unit2Name} onChange={(e) => setMedForm({ ...medForm, unit2Name: e.target.value })} placeholder="Strip" className="w-full px-2 py-2 border border-[#E2E8F0] rounded" /><label className="block text-[10px] text-[#64748B] mt-1">Contains base units</label><input type="number" min={1} value={medForm.unit2Factor} onChange={(e) => setMedForm({ ...medForm, unit2Factor: e.target.value, stripToTablet: e.target.value })} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" /></> : <p className="text-[11px] text-[#64748B]">Not used</p>}
+                    {medForm.unit2Enabled ? <><input value={medForm.unit2Name} onChange={(e) => setMedForm({ ...medForm, unit2Name: e.target.value })} placeholder="Strip" className="w-full px-2 py-2 border border-[#E2E8F0] rounded" /><label className="block text-[10px] text-[#64748B] mt-1">Contains base units</label><input type="number" min={1} value={medForm.unit2Factor} onChange={(e) => setMedForm(current => recalculateRetailUnitPrices({ ...current, unit2Factor: e.target.value, stripToTablet: e.target.value }))} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" /></> : <p className="text-[11px] text-[#64748B]">Not used</p>}
                   </div>
                   <div className="rounded-md border border-[#E2E8F0] p-2">
                     <label className="flex items-center gap-2 font-semibold text-[#172B4D] mb-2"><input type="checkbox" checked={medForm.unit3Enabled} disabled={!medForm.unit2Enabled} onChange={(e) => setMedForm({ ...medForm, unit3Enabled: e.target.checked })} /> Third unit</label>
-                    {medForm.unit3Enabled ? <><input value={medForm.unit3Name} onChange={(e) => setMedForm({ ...medForm, unit3Name: e.target.value })} placeholder="Box" className="w-full px-2 py-2 border border-[#E2E8F0] rounded" /><label className="block text-[10px] text-[#64748B] mt-1">Contains second units</label><input type="number" min={1} value={medForm.unit3Factor} onChange={(e) => setMedForm({ ...medForm, unit3Factor: e.target.value, boxToStrip: e.target.value })} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" /></> : <p className="text-[11px] text-[#64748B]">Not used</p>}
+                    {medForm.unit3Enabled ? <><input value={medForm.unit3Name} onChange={(e) => setMedForm({ ...medForm, unit3Name: e.target.value })} placeholder="Box" className="w-full px-2 py-2 border border-[#E2E8F0] rounded" /><label className="block text-[10px] text-[#64748B] mt-1">Contains second units</label><input type="number" min={1} value={medForm.unit3Factor} onChange={(e) => setMedForm(current => recalculateRetailUnitPrices({ ...current, unit3Factor: e.target.value, boxToStrip: e.target.value }))} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" /></> : <p className="text-[11px] text-[#64748B]">Not used</p>}
                   </div>
                 </div>
               </section>
@@ -988,7 +1005,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
               <section className="border-t border-[#E2E8F0] pt-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div><h4 className="font-bold text-[#172B4D]">Prices (PKR)</h4><p className="text-[11px] text-[#64748B]">Enter purchase and retail price for the largest enabled unit. Smaller retail prices are calculated automatically.</p></div>
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#3978D5]"><input type="checkbox" checked={autoUnitPrices} onChange={(e) => setAutoUnitPrices(e.target.checked)} /> Auto prices</label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#3978D5]"><input type="checkbox" checked={autoUnitPrices} onChange={(e) => { const enabled = e.target.checked; setAutoUnitPrices(enabled); if (enabled) setMedForm(current => recalculateRetailUnitPrices(current)); }} /> Auto prices</label>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
