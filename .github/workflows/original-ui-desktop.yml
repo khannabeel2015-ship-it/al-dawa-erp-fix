@@ -36,6 +36,33 @@ jobs:
         run: npm run build
       - name: Package native desktop app
         run: npx electron-builder --win zip --x64
+      - name: Smoke-test packaged desktop app and local database service
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'release\win-unpacked\Al-Dawa Medicos.exe'
+          if (-not (Test-Path $exe)) { throw "Packaged desktop executable not found: $exe" }
+          $proc = Start-Process -FilePath $exe -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(35)
+            $ready = $false
+            while ((Get-Date) -lt $deadline) {
+              $proc.Refresh()
+              if ($proc.HasExited) {
+                throw "Desktop app exited during startup with code $($proc.ExitCode)."
+              }
+              try {
+                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:31786/healthz' -TimeoutSec 2
+                if ($health.ok -eq $true) { $ready = $true; break }
+              } catch { }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw "Packaged app did not expose a healthy local service on port 31786 within 35 seconds." }
+            Write-Host "PASS: packaged desktop process stayed running and /healthz returned ok."
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              & taskkill.exe /PID $proc.Id /T /F | Out-Host
+            }
+          }
       - name: Upload desktop package
         uses: actions/upload-artifact@v6
         with:
