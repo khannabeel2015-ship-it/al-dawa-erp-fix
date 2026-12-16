@@ -409,7 +409,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
         body: JSON.stringify({ rows: csvPreviewRows }),
       });
       setCsvPreviewRows(null);
-      setMsg(\`Import completed: \${res.imported} imported, \${res.skipped} skipped, \${res.autoBarcodes || 0} internal barcodes generated, \${res.inactive || 0} set inactive (missing selling price).\`);
+      setMsg('Import completed: ' + res.imported + ' imported, ' + res.skipped + ' skipped, ' + (res.autoBarcodes || 0) + ' internal barcodes generated, ' + (res.inactive || 0) + ' set inactive (missing selling price).');
       await loadData();
     } catch (error) {
       setErr((error as Error).message || 'Medicine import failed.');
