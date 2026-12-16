@@ -3,9 +3,13 @@ import { PauseCircle, PlayCircle, Printer, Search, Trash2, UserCheck, CreditCard
 import {
   apiFetch,
   formatPkr,
+  formatMedicineStock,
   formatThreeUnitStock,
   getUnitFactor,
   getUnitPricePaisas,
+  getLargestUnitFactor,
+  getUnitLabel,
+  getEnabledUnits,
   toPaisas,
 } from '../lib/api';
 import type { AppSettings, Customer, HeldSale, Medicine, PaymentMethod, Sale, SellingUnit } from '../types';
@@ -90,6 +94,12 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     setTimeout(() => medSearchRef.current?.focus(), 40);
   }, []);
 
+  useEffect(() => {
+    if (selectedMed && !getEnabledUnits(selectedMed).includes(selectedUnit)) {
+      setSelectedUnit(getEnabledUnits(selectedMed)[0]);
+    }
+  }, [selectedMed, selectedUnit]);
+
   const filteredMedicines = useMemo(() => {
     const q = medQuery.trim().toLowerCase();
     if (!q) return medicines.slice(0, 35);
@@ -165,7 +175,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const estimatedCogsPaisas = useMemo(
     () =>
       cart.reduce((acc, line) => {
-        const basePerBox = line.medicine.boxToStrip * line.medicine.stripToTablet;
+        const basePerBox = getLargestUnitFactor(line.medicine);
         const unitFactor = getUnitFactor(line.medicine, line.unit);
         const approxCostPerBase = line.medicine.purchasePricePaisas / basePerBox;
         return acc + Math.round(line.qty * unitFactor * approxCostPerBase);
@@ -185,7 +195,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
     if (!settings.allowNegativeStock && alreadyInCartBase + neededBase > med.totalStockBase) {
       setErrorMsg(
-        `Insufficient stock for ${med.name}. Stock Available: ${formatThreeUnitStock(med.totalStockBase, med.boxToStrip, med.stripToTablet)}.`
+        `Insufficient stock for ${med.name}. Stock Available: ${formatMedicineStock(med)}.`
       );
       return;
     }
@@ -207,13 +217,18 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     const q = medQuery.trim();
     const exactBarcode = medicines.find((m) => m.barcode === q);
     if (exactBarcode) {
+      const validUnits = getEnabledUnits(exactBarcode);
+      const unit = validUnits.includes(selectedUnit) ? selectedUnit : validUnits[0];
       setSelectedMed(exactBarcode);
-      addMedicineToCart(exactBarcode, selectedUnit, parseInt(qtyInput, 10) || 1);
+      setSelectedUnit(unit);
+      addMedicineToCart(exactBarcode, unit, parseInt(qtyInput, 10) || 1);
       setMedQuery('');
       return;
     }
     if (selectedMed) {
-      addMedicineToCart(selectedMed, selectedUnit, parseInt(qtyInput, 10) || 1);
+      const validUnits = getEnabledUnits(selectedMed);
+      const unit = validUnits.includes(selectedUnit) ? selectedUnit : validUnits[0];
+      addMedicineToCart(selectedMed, unit, parseInt(qtyInput, 10) || 1);
     }
   };
 
@@ -409,7 +424,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       }
       if (e.altKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
         e.preventDefault();
-        const nextUnit: SellingUnit = e.key === '1' ? 'TABLET' : e.key === '2' ? 'STRIP' : 'BOX';
+        const requestedUnit: SellingUnit = e.key === '1' ? 'TABLET' : e.key === '2' ? 'STRIP' : 'BOX';
+        const nextUnit = selectedMed && getEnabledUnits(selectedMed).includes(requestedUnit) ? requestedUnit : (selectedMed ? getEnabledUnits(selectedMed)[0] : 'TABLET');
         setSelectedUnit(nextUnit);
         if (selectedCartUid) {
           setCart((prev) => prev.map((l) => (l.uid === selectedCartUid ? { ...l, unit: nextUnit } : l)));
@@ -558,7 +574,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   key={m.id}
                   data-med-id={m.id}
                   type="button"
-                  onClick={() => setSelectedMed(m)}
+                  onClick={() => { setSelectedMed(m); setSelectedUnit(getEnabledUnits(m)[1] || getEnabledUnits(m)[0]); }}
                   onDoubleClick={() => addMedicineToCart(m, selectedUnit, parseInt(qtyInput, 10) || 1)}
                   className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
                     isSelected ? 'bg-[#3978D5]/10' : 'hover:bg-[#F3F5F9]'
@@ -599,12 +615,12 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   </div>
                 </div>
                 <div className="text-[11px] font-mono text-[#172B4D] tabular-nums">
-                  {selectedMed.totalStockBase} tabs
+                  {formatMedicineStock(selectedMed)}
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-1.5">
-                {(['TABLET', 'STRIP', 'BOX'] as const).map((u, idx) => {
+                {getEnabledUnits(selectedMed).map((u, idx) => {
                   const price = getUnitPricePaisas(selectedMed, u);
                   const active = selectedUnit === u;
                   return (
@@ -619,7 +635,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                       }`}
                     >
                       <div className="text-[11px] font-semibold">
-                        {u === 'TABLET' ? 'Tablet' : u === 'STRIP' ? 'Strip' : 'Box'}{' '}
+                        {getUnitLabel(selectedMed, u)}{' '}
                         <span className="opacity-65 font-mono text-[9px]">Alt+{idx + 1}</span>
                       </div>
                       <div className={`text-[10px] font-mono tabular-nums ${active ? 'text-slate-200' : 'text-[#64748B]'}`}>
@@ -725,7 +741,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                         <td className="px-3 py-2">
                           <div className="font-semibold text-[#172B4D]">{line.medicine.name}</div>
                           <div className="text-[10px] text-[#64748B] font-mono">
-                            {line.qty * getUnitFactor(line.medicine, line.unit)} tabs total
+                            {line.qty * getUnitFactor(line.medicine, line.unit)} {line.medicine.baseUnitName || 'units'} total
                           </div>
                         </td>
                         <td className="px-2 py-2">
@@ -737,9 +753,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                             }}
                             className="px-1.5 py-1 text-[11px] border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                           >
-                            <option value="TABLET">Tablet</option>
-                            <option value="STRIP">Strip</option>
-                            <option value="BOX">Box</option>
+                            {getEnabledUnits(line.medicine).map((u) => <option key={u} value={u}>{getUnitLabel(line.medicine, u)}</option>)}
                           </select>
                         </td>
                         <td className="px-2 py-2">

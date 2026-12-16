@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Download, Plus, Search, Upload, Edit2, Trash2, ChevronDown } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr, formatThreeUnitStock, toPaisas } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, formatMedicineStock, getEnabledUnits, getUnitLabel, toPaisas } from '../lib/api';
 import type {
   AppSettings,
   Manufacturer,
@@ -61,6 +61,13 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     boxPrice: '',
     boxToStrip: '10',
     stripToTablet: '10',
+    baseUnitName: 'Tablet',
+    unit2Enabled: true,
+    unit2Name: 'Strip',
+    unit2Factor: '10',
+    unit3Enabled: true,
+    unit3Name: 'Box',
+    unit3Factor: '10',
     defaultSupplierId: '',
     minStockBase: '100',
     rackLocation: '',
@@ -77,6 +84,23 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const [adjUnit, setAdjUnit] = useState<SellingUnit>('STRIP');
   const [adjQty, setAdjQty] = useState('1');
   const [adjReason, setAdjReason] = useState('');
+
+  const recalculateRetailUnitPrices = (current: typeof medForm, force = false) => {
+    if (!autoUnitPrices && !force) return current;
+    const largestPrice = current.unit3Enabled ? current.boxPrice : current.unit2Enabled ? current.stripPrice : current.tabletPrice;
+    if (largestPrice.trim() === '' || !Number.isFinite(Number(largestPrice))) return current;
+    const price = Number(largestPrice);
+    if (current.unit3Enabled) {
+      const outer = Math.max(1, Number(current.unit3Factor) || 1);
+      const inner = Math.max(1, Number(current.unit2Factor) || 1);
+      return { ...current, stripPrice: (price / outer).toFixed(2), tabletPrice: (price / (outer * inner)).toFixed(2) };
+    }
+    if (current.unit2Enabled) {
+      const inner = Math.max(1, Number(current.unit2Factor) || 1);
+      return { ...current, tabletPrice: (price / inner).toFixed(2) };
+    }
+    return current;
+  };
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const medNameInputRef = useRef<HTMLInputElement>(null);
@@ -102,6 +126,13 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   useEffect(() => {
     void loadData();
   }, [mode]);
+
+  useEffect(() => {
+    const batch = batches.find((b) => String(b.id) === adjBatchId);
+    const med = medicines.find((m) => m.id === batch?.medicineId);
+    const enabled = getEnabledUnits(med);
+    if (!enabled.includes(adjUnit)) setAdjUnit(enabled[0]);
+  }, [adjBatchId, batches, medicines, adjUnit]);
 
   useEffect(() => {
     if (mode === 'stock') {
@@ -134,6 +165,13 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
       boxPrice: '',
       boxToStrip: '10',
       stripToTablet: '10',
+      baseUnitName: 'Tablet',
+      unit2Enabled: true,
+      unit2Name: 'Strip',
+      unit2Factor: '10',
+      unit3Enabled: true,
+      unit3Name: 'Box',
+      unit3Factor: '10',
       defaultSupplierId: suppliers[0] ? String(suppliers[0].id) : '',
       minStockBase: String(settings.lowStockDefaultThreshold),
       rackLocation: '',
@@ -201,6 +239,13 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
       boxPrice: (m.boxPricePaisas / 100).toString(),
       boxToStrip: String(m.boxToStrip),
       stripToTablet: String(m.stripToTablet),
+      baseUnitName: m.baseUnitName || 'Tablet',
+      unit2Enabled: m.unit2Enabled !== false,
+      unit2Name: m.unit2Name || 'Strip',
+      unit2Factor: String(m.unit2Factor || m.stripToTablet),
+      unit3Enabled: m.unit3Enabled !== false,
+      unit3Name: m.unit3Name || 'Box',
+      unit3Factor: String(m.unit3Factor || m.boxToStrip),
       defaultSupplierId: m.defaultSupplierId ? String(m.defaultSupplierId) : '',
       minStockBase: String(m.minStockBase),
       rackLocation: m.rackLocation,
@@ -234,7 +279,14 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
         stripPricePaisas: toPaisas(medForm.stripPrice),
         boxPricePaisas: toPaisas(medForm.boxPrice),
         boxToStrip: Math.max(1, Number(medForm.boxToStrip)),
-        stripToTablet: Math.max(1, Number(medForm.stripToTablet)),
+        stripToTablet: Math.max(1, Number(medForm.unit2Factor || medForm.stripToTablet)),
+        baseUnitName: medForm.baseUnitName.trim() || 'Unit',
+        unit2Enabled: medForm.unit2Enabled,
+        unit2Name: medForm.unit2Name.trim() || 'Unit 2',
+        unit2Factor: Math.max(1, Number(medForm.unit2Factor || medForm.stripToTablet)),
+        unit3Enabled: medForm.unit3Enabled,
+        unit3Name: medForm.unit3Name.trim() || 'Unit 3',
+        unit3Factor: Math.max(1, Number(medForm.unit3Factor || medForm.boxToStrip)),
         defaultSupplierId: medForm.defaultSupplierId ? Number(medForm.defaultSupplierId) : null,
         minStockBase: Number(medForm.minStockBase),
         rackLocation: medForm.rackLocation,
@@ -547,7 +599,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                           m.totalStockBase <= 0 ? 'text-[#DC2626]' : isLow ? 'text-[#D97706]' : 'text-[#16A34A]'
                         }`}
                       >
-                        {formatThreeUnitStock(m.totalStockBase, m.boxToStrip, m.stripToTablet)}
+                        {formatMedicineStock(m)}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#172B4D]">
                         {m.totalStockBase}
@@ -748,9 +800,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   onChange={(e) => setAdjUnit(e.target.value as SellingUnit)}
                   className="w-full px-2 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
                 >
-                  <option value="TABLET">Tablet</option>
-                  <option value="STRIP">Strip</option>
-                  <option value="BOX">Box</option>
+                  {(() => { const batch = batches.find((b) => String(b.id) === adjBatchId); const med = medicines.find((m) => m.id === batch?.medicineId); return getEnabledUnits(med).map((u) => <option key={u} value={u}>{getUnitLabel(med, u)}</option>); })()}
                 </select>
               </div>
               <div>
@@ -883,363 +933,130 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
         </div>
       )}
 
-      {/* ADD / EDIT MEDICINE MODAL WITH 3-LEVEL PROGRESSIVE DISCLOSURE */}
+      {/* SIMPLE ADD / EDIT MEDICINE FORM */}
       {showMedForm && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#172B4D]/45 p-4">
-          <form
-            ref={medFormRef}
-            onSubmit={handleSaveMedicine}
-            className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col"
-          >
-            <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#172B4D]">{editingMed ? `Edit ${editingMed.name}` : 'Add New Medicine'}</h3>
-              <button type="button" onClick={() => setShowMedForm(false)} className="text-xs text-[#64748B] cursor-pointer">
-                Close (Esc)
-              </button>
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#172B4D]/45 p-3">
+          <form ref={medFormRef} onSubmit={handleSaveMedicine} className="bg-white border border-[#E2E8F0] rounded-xl shadow-xl w-full max-w-2xl max-h-[94vh] flex flex-col">
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-[#172B4D]">{editingMed ? 'Edit Medicine' : 'Add New Medicine'}</h3>
+                <p className="text-[11px] text-[#64748B]">Enter the essentials. You can add extra details later.</p>
+              </div>
+              <button type="button" onClick={() => setShowMedForm(false)} className="text-xs text-[#64748B] cursor-pointer">Close (Esc)</button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs">
-              {/* LEVEL 1: Basic Everyday Fields */}
-              <div className="flex items-center justify-between gap-3 rounded border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-2">
-                <div>
-                  <div className="font-semibold text-[#172B4D]">Automatic strip & tablet prices</div>
-                  <div className="text-[10px] text-[#64748B]">Box price ÷ strips per box ÷ tablets per strip.</div>
-                </div>
-                <label className="inline-flex items-center gap-2 font-semibold text-[#3978D5] whitespace-nowrap">
-                  <input type="checkbox" checked={autoUnitPrices} onChange={(e) => {
-                    const enabled = e.target.checked;
-                    setAutoUnitPrices(enabled);
-                    if (enabled && medForm.boxPrice.trim() !== '') {
-                      const price = Number(medForm.boxPrice);
-                      const strips = Math.max(1, Number(medForm.boxToStrip) || 1);
-                      const tablets = Math.max(1, Number(medForm.stripToTablet) || 1);
-                      if (Number.isFinite(price) && price >= 0) setMedForm((current) => ({ ...current, stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) }));
-                    }
-                  }} />
-                  Auto
-                </label>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Medicine Name *</label>
-                  <input
-                    ref={medNameInputRef}
-                    required
-                    value={medForm.name}
-                    onChange={(e) => setMedForm({ ...medForm, name: e.target.value })}
-                    className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Generic / Formula</label>
-                  <input
-                    value={medForm.genericName}
-                    onChange={(e) => setMedForm({ ...medForm, genericName: e.target.value })}
-                    className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
+            <div className="p-4 md:p-5 overflow-y-auto space-y-4 text-xs">
+              <section className="space-y-2">
+                <h4 className="font-bold text-[#172B4D]">Medicine details</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-[#172B4D] mb-1">Medicine name *</label>
+                    <input ref={medNameInputRef} required autoFocus value={medForm.name} onChange={(e) => setMedForm({ ...medForm, name: e.target.value })} placeholder="e.g. Panadol" className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#172B4D] mb-1">Generic name</label>
+                    <input value={medForm.genericName} onChange={(e) => setMedForm({ ...medForm, genericName: e.target.value })} placeholder="e.g. Paracetamol" className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md" />
+                  </div>
                   <div>
                     <label className="block font-semibold text-[#172B4D] mb-1">Strength</label>
-                    <input
-                      placeholder="e.g. 500mg"
-                      value={medForm.strength}
-                      onChange={(e) => setMedForm({ ...medForm, strength: e.target.value })}
-                      className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded"
-                    />
+                    <input value={medForm.strength} onChange={(e) => setMedForm({ ...medForm, strength: e.target.value })} placeholder="e.g. 500 mg" className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md" />
                   </div>
                   <div>
-                    <label className="block font-semibold text-[#172B4D] mb-1">Form</label>
-                    <select
-                      value={medForm.dosageForm}
-                      onChange={(e) => setMedForm({ ...medForm, dosageForm: e.target.value })}
-                      className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                    >
-                      <option value="Tablet">Tablet</option>
-                      <option value="Capsule">Capsule</option>
-                      <option value="Syrup">Syrup</option>
-                      <option value="Injection">Injection</option>
-                      <option value="Drops">Drops</option>
-                      <option value="Cream">Cream</option>
-                      <option value="Sachet">Sachet</option>
+                    <label className="block font-semibold text-[#172B4D] mb-1">Dosage form *</label>
+                    <select value={medForm.dosageForm} onChange={(e) => {
+                      const form = e.target.value;
+                      const base = ({ Tablet: 'Tablet', Capsule: 'Capsule', Syrup: 'Bottle', Injection: 'Vial', Drops: 'Bottle', Cream: 'Tube', Ointment: 'Tube', Sachet: 'Sachet', Suspension: 'Bottle', Lotion: 'Bottle', Gel: 'Tube' } as Record<string, string>)[form] || medForm.baseUnitName;
+                      const multi = form === 'Tablet' || form === 'Capsule';
+                      setAutoUnitPrices(true);
+                      setMedForm(current => ({ ...current, dosageForm: form, baseUnitName: base, unit2Enabled: multi, unit3Enabled: multi, unit2Name: multi ? 'Strip' : current.unit2Name, unit3Name: multi ? 'Box' : current.unit3Name }));
+                    }} className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md bg-white">
+                      {['Tablet','Capsule','Syrup','Injection','Drops','Cream','Sachet','Suspension','Ointment','Lotion','Gel'].map(x => <option key={x} value={x}>{x}</option>)}
                     </select>
                   </div>
+                  <div>
+                    <label className="block font-semibold text-[#172B4D] mb-1">Barcode</label>
+                    <input value={medForm.barcode} onChange={(e) => setMedForm({ ...medForm, barcode: e.target.value })} placeholder="Scan or enter barcode" className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md font-mono" />
+                  </div>
                 </div>
+              </section>
 
+              <section className="border-t border-[#E2E8F0] pt-3 space-y-2">
                 <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Barcode *</label>
-                  <input
-                    required
-                    value={medForm.barcode}
-                    onChange={(e) => setMedForm({ ...medForm, barcode: e.target.value })}
-                    className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                  />
+                  <h4 className="font-bold text-[#172B4D]">Selling units</h4>
+                  <p className="text-[11px] text-[#64748B]">Tablet/capsule can use three units. Syrup, cream and other forms start with one unit.</p>
                 </div>
-                <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Strips per Box</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={medForm.boxToStrip}
-                    onChange={(e) => {
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-2">
+                    <label className="block text-[11px] text-[#64748B] mb-1">Base unit</label>
+                    <input value={medForm.baseUnitName} onChange={(e) => setMedForm({ ...medForm, baseUnitName: e.target.value })} placeholder="Tablet / Bottle / Tube" className="w-full px-2 py-2 border border-[#E2E8F0] rounded bg-white" />
+                    <p className="text-[10px] text-[#64748B] mt-1">1 = 1 {medForm.baseUnitName || 'unit'}</p>
+                  </div>
+                  <div className="rounded-md border border-[#E2E8F0] p-2">
+                    <label className="flex items-center gap-2 font-semibold text-[#172B4D] mb-2"><input type="checkbox" checked={medForm.unit2Enabled} onChange={(e) => setMedForm({ ...medForm, unit2Enabled: e.target.checked, unit3Enabled: e.target.checked ? medForm.unit3Enabled : false })} /> Second unit</label>
+                    {medForm.unit2Enabled ? <><input value={medForm.unit2Name} onChange={(e) => setMedForm({ ...medForm, unit2Name: e.target.value })} placeholder="Strip" className="w-full px-2 py-2 border border-[#E2E8F0] rounded" /><label className="block text-[10px] text-[#64748B] mt-1">Contains base units</label><input type="number" min={1} value={medForm.unit2Factor} onChange={(e) => setMedForm(current => recalculateRetailUnitPrices({ ...current, unit2Factor: e.target.value, stripToTablet: e.target.value }))} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" /></> : <p className="text-[11px] text-[#64748B]">Not used</p>}
+                  </div>
+                  <div className="rounded-md border border-[#E2E8F0] p-2">
+                    <label className="flex items-center gap-2 font-semibold text-[#172B4D] mb-2"><input type="checkbox" checked={medForm.unit3Enabled} disabled={!medForm.unit2Enabled} onChange={(e) => setMedForm({ ...medForm, unit3Enabled: e.target.checked })} /> Third unit</label>
+                    {medForm.unit3Enabled ? <><input value={medForm.unit3Name} onChange={(e) => setMedForm({ ...medForm, unit3Name: e.target.value })} placeholder="Box" className="w-full px-2 py-2 border border-[#E2E8F0] rounded" /><label className="block text-[10px] text-[#64748B] mt-1">Contains second units</label><input type="number" min={1} value={medForm.unit3Factor} onChange={(e) => setMedForm(current => recalculateRetailUnitPrices({ ...current, unit3Factor: e.target.value, boxToStrip: e.target.value }))} className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded" /></> : <p className="text-[11px] text-[#64748B]">Not used</p>}
+                  </div>
+                </div>
+              </section>
+
+              <section className="border-t border-[#E2E8F0] pt-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div><h4 className="font-bold text-[#172B4D]">Prices (PKR)</h4><p className="text-[11px] text-[#64748B]">Enter purchase and retail price for the largest enabled unit. Smaller retail prices are calculated automatically.</p></div>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#3978D5]"><input type="checkbox" checked={autoUnitPrices} onChange={(e) => { const enabled = e.target.checked; setAutoUnitPrices(enabled); if (enabled) setMedForm(current => recalculateRetailUnitPrices(current, true)); }} /> Auto prices</label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-[#172B4D] mb-1">Purchase price per {medForm.unit3Enabled ? medForm.unit3Name : medForm.unit2Enabled ? medForm.unit2Name : medForm.baseUnitName} *</label>
+                    <input type="number" min="0" step="0.01" required value={medForm.purchasePrice} onChange={(e) => setMedForm({ ...medForm, purchasePrice: e.target.value })} placeholder="0.00" className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md font-mono" />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#172B4D] mb-1">Retail price per {medForm.unit3Enabled ? medForm.unit3Name : medForm.unit2Enabled ? medForm.unit2Name : medForm.baseUnitName} *</label>
+                    <input type="number" min="0" step="0.01" required value={medForm.unit3Enabled ? medForm.boxPrice : medForm.unit2Enabled ? medForm.stripPrice : medForm.tabletPrice} onChange={(e) => {
                       const value = e.target.value;
-                      const strips = Math.max(1, Number(value) || 1);
-                      const tablets = Math.max(1, Number(medForm.stripToTablet) || 1);
-                      const price = Number(medForm.boxPrice);
-                      setMedForm((current) => ({ ...current, boxToStrip: value,
-                        ...(autoUnitPrices && current.boxPrice.trim() !== '' && Number.isFinite(price) && price >= 0
-                          ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) } : {}) }));
-                    }}
-                    className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Tablets per Strip</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={medForm.stripToTablet}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      const strips = Math.max(1, Number(medForm.boxToStrip) || 1);
-                      const tablets = Math.max(1, Number(value) || 1);
-                      const price = Number(medForm.boxPrice);
-                      setMedForm((current) => ({ ...current, stripToTablet: value,
-                        ...(autoUnitPrices && current.boxPrice.trim() !== '' && Number.isFinite(price) && price >= 0
-                          ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) } : {}) }));
-                    }}
-                    className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Purchase Price (Box PKR)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={medForm.purchasePrice}
-                    onChange={(e) => setMedForm({ ...medForm, purchasePrice: e.target.value })}
-                    className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Tablet Price (PKR)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={medForm.tabletPrice}
-                    onChange={(e) => { setAutoUnitPrices(false); setMedForm({ ...medForm, tabletPrice: e.target.value }); }}
-                    className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-[#172B4D] mb-1">Strip / Box Price (PKR)</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      placeholder="Strip"
-                      value={medForm.stripPrice}
-                      onChange={(e) => { setAutoUnitPrices(false); setMedForm({ ...medForm, stripPrice: e.target.value }); }}
-                      className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      placeholder="Box"
-                      value={medForm.boxPrice}
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        const price = Number(value);
-                        const strips = Math.max(1, Number(medForm.boxToStrip) || 1);
-                        const tablets = Math.max(1, Number(medForm.stripToTablet) || 1);
-                        setMedForm((current) => ({ ...current, boxPrice: value,
-                          ...(autoUnitPrices && value.trim() !== '' && Number.isFinite(price) && price >= 0
-                            ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * tablets)).toFixed(2) } : {}) }));
-                      }}
-                      className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                    />
+                      const price = Number(value);
+                      if (medForm.unit3Enabled) {
+                        const strips = Math.max(1, Number(medForm.unit3Factor) || 1), units = Math.max(1, Number(medForm.unit2Factor) || 1);
+                        setMedForm(current => ({ ...current, boxPrice: value, ...(autoUnitPrices && value.trim() !== '' && Number.isFinite(price) ? { stripPrice: (price / strips).toFixed(2), tabletPrice: (price / (strips * units)).toFixed(2) } : {}) }));
+                      } else if (medForm.unit2Enabled) {
+                        const units = Math.max(1, Number(medForm.unit2Factor) || 1);
+                        setMedForm(current => ({ ...current, stripPrice: value, ...(autoUnitPrices && value.trim() !== '' && Number.isFinite(price) ? { tabletPrice: (price / units).toFixed(2) } : {}) }));
+                      } else setMedForm(current => ({ ...current, tabletPrice: value }));
+                    }} placeholder="0.00" className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md font-mono" />
                   </div>
                 </div>
-              </div>
+                <div className="rounded-md bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-2 text-[11px] text-[#1E40AF]">
+                  {medForm.unit3Enabled ? <>1 {medForm.unit3Name} = {Math.max(1, Number(medForm.unit3Factor) || 1)} {medForm.unit2Name} = {Math.max(1, Number(medForm.unit3Factor) || 1) * Math.max(1, Number(medForm.unit2Factor) || 1)} {medForm.baseUnitName}</> : medForm.unit2Enabled ? <>1 {medForm.unit2Name} = {Math.max(1, Number(medForm.unit2Factor) || 1)} {medForm.baseUnitName}</> : <>Single-unit medicine: price applies per {medForm.baseUnitName}.</>}
+                </div>
+              </section>
 
-              {/* LEVEL 2: More Options */}
-              <div className="border-t border-[#E2E8F0] pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowMoreOptions((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3978D5] cursor-pointer"
-                >
-                  <ChevronDown className={`w-4 h-4 transition-transform ${showMoreOptions ? 'rotate-180' : ''}`} />
-                  {showMoreOptions ? 'Hide More Options' : 'More Options (Brand, Category, Rack, Supplier)'}
-                </button>
-                {showMoreOptions && (
-                  <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Brand</label>
-                      <input
-                        value={medForm.brand}
-                        onChange={(e) => setMedForm({ ...medForm, brand: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Category</label>
-                      <select
-                        value={medForm.categoryId}
-                        onChange={(e) => setMedForm({ ...medForm, categoryId: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                      >
-                        <option value="">General</option>
-                        {categories.map((c) => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Manufacturer</label>
-                      <select
-                        value={medForm.manufacturerId}
-                        onChange={(e) => setMedForm({ ...medForm, manufacturerId: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                      >
-                        <option value="">None</option>
-                        {manufacturers.map((mf) => (
-                          <option key={mf.id} value={mf.id}>{mf.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Default Supplier</label>
-                      <select
-                        value={medForm.defaultSupplierId}
-                        onChange={(e) => setMedForm({ ...medForm, defaultSupplierId: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                      >
-                        <option value="">None</option>
-                        {suppliers.map((s) => (
-                          <option key={s.id} value={s.id}>{s.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Rack Location</label>
-                      <input
-                        value={medForm.rackLocation}
-                        onChange={(e) => setMedForm({ ...medForm, rackLocation: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Low Stock Alert (Tablets)</label>
-                      <input
-                        type="number"
-                        value={medForm.minStockBase}
-                        onChange={(e) => setMedForm({ ...medForm, minStockBase: e.target.value })}
-                        className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
+              <section className="border-t border-[#E2E8F0] pt-3">
+                <button type="button" onClick={() => setShowMoreOptions(v => !v)} className="text-xs font-semibold text-[#3978D5] cursor-pointer">{showMoreOptions ? '− Hide extra details' : '+ Extra details (brand, category, supplier, rack)'}</button>
+                {showMoreOptions && <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div><label className="block font-semibold mb-1">Brand</label><input value={medForm.brand} onChange={e => setMedForm({ ...medForm, brand: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div>
+                  <div><label className="block font-semibold mb-1">Category</label><select value={medForm.categoryId} onChange={e => setMedForm({ ...medForm, categoryId: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded bg-white"><option value="">General</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+                  <div><label className="block font-semibold mb-1">Manufacturer</label><select value={medForm.manufacturerId} onChange={e => setMedForm({ ...medForm, manufacturerId: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded bg-white"><option value="">None</option>{manufacturers.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></div>
+                  <div><label className="block font-semibold mb-1">Default supplier</label><select value={medForm.defaultSupplierId} onChange={e => setMedForm({ ...medForm, defaultSupplierId: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded bg-white"><option value="">None</option>{suppliers.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
+                  <div><label className="block font-semibold mb-1">Rack / shelf</label><input value={medForm.rackLocation} onChange={e => setMedForm({ ...medForm, rackLocation: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div>
+                  <div><label className="block font-semibold mb-1">Minimum stock alert (base units)</label><input type="number" min="0" value={medForm.minStockBase} onChange={e => setMedForm({ ...medForm, minStockBase: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div>
+                </div>}
+              </section>
 
-              {/* LEVEL 3: Advanced / Opening Stock */}
-              <div className="border-t border-[#E2E8F0] pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedOptions((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] cursor-pointer"
-                >
-                  <ChevronDown className={`w-4 h-4 transition-transform ${showAdvancedOptions ? 'rotate-180' : ''}`} />
-                  {showAdvancedOptions ? 'Hide Advanced Settings' : 'Advanced (Tax %, Status & Opening Stock Batch)'}
-                </button>
-                {showAdvancedOptions && (
-                  <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Tax %</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={medForm.taxPercent}
-                        onChange={(e) => setMedForm({ ...medForm, taxPercent: e.target.value })}
-                        className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Status</label>
-                      <select
-                        value={medForm.status}
-                        onChange={(e) => setMedForm({ ...medForm, status: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                      >
-                        <option value="ACTIVE">Active</option>
-                        <option value="INACTIVE">Inactive</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-[#172B4D] mb-1">Description</label>
-                      <input
-                        value={medForm.description}
-                        onChange={(e) => setMedForm({ ...medForm, description: e.target.value })}
-                        className="w-full px-2.5 py-1.5 border border-[#E2E8F0] rounded"
-                      />
-                    </div>
-                    {!editingMed && (
-                      <>
-                        <div>
-                          <label className="block font-semibold text-[#172B4D] mb-1">Opening Stock (Boxes)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            value={medForm.openingBoxes}
-                            onChange={(e) => setMedForm({ ...medForm, openingBoxes: e.target.value })}
-                            className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-[#172B4D] mb-1">Opening Batch #</label>
-                          <input
-                            value={medForm.openingBatchNumber}
-                            onChange={(e) => setMedForm({ ...medForm, openingBatchNumber: e.target.value })}
-                            className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-[#172B4D] mb-1">Opening Expiry</label>
-                          <input
-                            type="date"
-                            value={medForm.openingExpiryDate}
-                            onChange={(e) => setMedForm({ ...medForm, openingExpiryDate: e.target.value })}
-                            className="w-full px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
-                          />
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+              <section className="border-t border-[#E2E8F0] pt-3">
+                <button type="button" onClick={() => setShowAdvancedOptions(v => !v)} className="text-xs font-semibold text-[#64748B] cursor-pointer">{showAdvancedOptions ? '− Hide advanced settings' : '+ Advanced (tax, status, opening stock)'}</button>
+                {showAdvancedOptions && <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div><label className="block font-semibold mb-1">Tax %</label><input type="number" step="0.1" value={medForm.taxPercent} onChange={e => setMedForm({ ...medForm, taxPercent: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div>
+                  <div><label className="block font-semibold mb-1">Status</label><select value={medForm.status} onChange={e => setMedForm({ ...medForm, status: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded bg-white"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></div>
+                  <div><label className="block font-semibold mb-1">Description</label><input value={medForm.description} onChange={e => setMedForm({ ...medForm, description: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div>
+                  {!editingMed && <><div><label className="block font-semibold mb-1">Opening stock ({medForm.unit3Enabled ? medForm.unit3Name : medForm.unit2Enabled ? medForm.unit2Name : medForm.baseUnitName})</label><input type="number" min="0" value={medForm.openingBoxes} onChange={e => setMedForm({ ...medForm, openingBoxes: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div><div><label className="block font-semibold mb-1">Opening batch number</label><input value={medForm.openingBatchNumber} onChange={e => setMedForm({ ...medForm, openingBatchNumber: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div><div><label className="block font-semibold mb-1">Opening expiry</label><input type="date" value={medForm.openingExpiryDate} onChange={e => setMedForm({ ...medForm, openingExpiryDate: e.target.value })} className="w-full px-2.5 py-2 border border-[#E2E8F0] rounded" /></div></>}
+                </div>}
+              </section>
             </div>
-
             <div className="px-5 py-3 border-t border-[#E2E8F0] flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowMedForm(false)}
-                className="px-3.5 py-1.5 text-xs border border-[#E2E8F0] rounded text-[#64748B] cursor-pointer"
-              >
-                Cancel (Esc)
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#3978D5] rounded hover:bg-[#2D63B5] cursor-pointer"
-              >
-                {editingMed ? 'Save Changes (Ctrl+S)' : 'Save Medicine (Ctrl+S)'}
-              </button>
+              <button type="button" onClick={() => setShowMedForm(false)} className="px-4 py-2 text-xs border border-[#E2E8F0] rounded-md text-[#64748B] cursor-pointer">Cancel (Esc)</button>
+              <button type="submit" className="px-5 py-2 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded-md cursor-pointer">{editingMed ? 'Save Changes' : 'Save Medicine'}</button>
             </div>
           </form>
         </div>

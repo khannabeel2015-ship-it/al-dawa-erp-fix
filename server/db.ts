@@ -193,15 +193,20 @@ class SqlJsDbAdapter implements DbLike {
 async function getSqlJs(): Promise<SqlJsStatic> {
   if (cachedSqlJs) return cachedSqlJs;
   const wasmCandidates = [
-    typeof __dirname === 'string' ? path.join(__dirname, 'sql-wasm.wasm') : '',
-    path.resolve(process.cwd(), 'win7-dist', 'sql-wasm.wasm'),
+    // Prefer the WASM shipped beside the currently installed sql.js JS loader.
+    // A stale copied win7-dist WASM can otherwise mismatch sql-wasm.js in CI.
     path.resolve(process.cwd(), 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+    path.resolve(process.cwd(), 'win7-dist', 'sql-wasm.wasm'),
+    typeof __dirname === 'string' ? path.join(__dirname, 'sql-wasm.wasm') : '',
   ].filter(Boolean);
 
   const wasmPath = wasmCandidates.find((p) => fs.existsSync(p));
   cachedSqlJs = await initSqlJs(
     wasmPath
       ? {
+          // Supplying the exact WASM bytes avoids browser-style asset resolution
+          // differences in Node 22 CI and the bundled Node 13 Windows 7 runtime.
+          wasmBinary: (() => { const bytes = fs.readFileSync(wasmPath); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer; })(),
           locateFile: () => wasmPath,
         }
       : undefined
@@ -853,6 +858,21 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_daily_sessions_status ON daily_sessions(status, business_date);
     `,
   },
+  {
+    version: 5,
+    name: 'configurable_medicine_selling_units',
+    sql: `
+      ALTER TABLE medicines ADD COLUMN base_unit_name TEXT NOT NULL DEFAULT 'Tablet';
+      ALTER TABLE medicines ADD COLUMN unit2_enabled INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE medicines ADD COLUMN unit2_name TEXT NOT NULL DEFAULT 'Strip';
+      ALTER TABLE medicines ADD COLUMN unit2_factor INTEGER NOT NULL DEFAULT 10;
+      ALTER TABLE medicines ADD COLUMN unit3_enabled INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE medicines ADD COLUMN unit3_name TEXT NOT NULL DEFAULT 'Box';
+      ALTER TABLE medicines ADD COLUMN unit3_factor INTEGER NOT NULL DEFAULT 10;
+      UPDATE medicines SET unit2_factor = strip_to_tablet, unit3_factor = box_to_strip;
+      UPDATE medicines SET base_unit_name = CASE lower(dosage_form) WHEN 'syrup' THEN 'Bottle' WHEN 'injection' THEN 'Vial' WHEN 'drops' THEN 'Bottle' WHEN 'cream' THEN 'Tube' WHEN 'ointment' THEN 'Tube' WHEN 'gel' THEN 'Tube' WHEN 'sachet' THEN 'Sachet' ELSE 'Tablet' END;
+    `,
+  }
 ];
 
 function runMigrations(db: DbLike): void {

@@ -108,6 +108,11 @@ function requirePerm(perm: PermissionKey) {
   };
 }
 
+function ensureSellingUnitEnabled(unit: SellingUnit, unit2Enabled: number, unit3Enabled: number): void {
+  if (unit === 'STRIP' && unit2Enabled === 0) throw new Error('This medicine has its second selling unit disabled.');
+  if (unit === 'BOX' && unit3Enabled === 0) throw new Error('This medicine has its third selling unit disabled.');
+}
+
 function getUnitFactor(unit: SellingUnit, boxToStrip: number, stripToTablet: number): number {
   if (unit === 'BOX') return boxToStrip * stripToTablet;
   if (unit === 'STRIP') return stripToTablet;
@@ -564,6 +569,13 @@ export function createApiRouter(): express.Router {
         boxPricePaisas: Number(r.box_price_paisas),
         boxToStrip: Number(r.box_to_strip),
         stripToTablet: Number(r.strip_to_tablet),
+        baseUnitName: String(r.base_unit_name || 'Tablet'),
+        unit2Enabled: Number(r.unit2_enabled ?? 1) === 1,
+        unit2Name: String(r.unit2_name || 'Strip'),
+        unit2Factor: Number(r.unit2_factor || r.strip_to_tablet || 10),
+        unit3Enabled: Number(r.unit3_enabled ?? 1) === 1,
+        unit3Name: String(r.unit3_name || 'Box'),
+        unit3Factor: Number(r.unit3_factor || r.box_to_strip || 10),
         defaultSupplierId: r.default_supplier_id ? Number(r.default_supplier_id) : null,
         defaultSupplierName: String(r.default_supplier_name),
         minStockBase: Number(r.min_stock_base),
@@ -580,8 +592,13 @@ export function createApiRouter(): express.Router {
     const body = req.body as Record<string, unknown>;
     const name = String(body.name || '').trim();
     const barcode = String(body.barcode || '').trim();
-    const boxToStrip = Math.max(1, Number(body.boxToStrip || 1));
-    const stripToTablet = Math.max(1, Number(body.stripToTablet || 1));
+    const boxToStrip = Math.max(1, Number(body.unit3Factor || body.boxToStrip || 1));
+    const stripToTablet = Math.max(1, Number(body.unit2Factor || body.stripToTablet || 1));
+    const baseUnitName = String(body.baseUnitName || 'Tablet').trim();
+    const unit2Enabled = body.unit2Enabled === false ? 0 : 1;
+    const unit2Name = String(body.unit2Name || 'Strip').trim();
+    const unit3Enabled = body.unit3Enabled === false ? 0 : 1;
+    const unit3Name = String(body.unit3Name || 'Box').trim();
 
     if (!name || !barcode) {
       res.status(400).json({ error: 'Medicine name and barcode are required.' });
@@ -602,8 +619,9 @@ export function createApiRouter(): express.Router {
             `INSERT INTO medicines (
               name, generic_name, strength, dosage_form, brand, manufacturer_id, category_id, barcode, description,
               purchase_price_paisas, tablet_price_paisas, strip_price_paisas, box_price_paisas,
-              box_to_strip, strip_to_tablet, default_supplier_id, min_stock_base, rack_location, tax_percent, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              box_to_strip, strip_to_tablet, default_supplier_id, min_stock_base, rack_location, tax_percent, status, created_at,
+              base_unit_name, unit2_enabled, unit2_name, unit2_factor, unit3_enabled, unit3_name, unit3_factor
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(
             name,
@@ -626,7 +644,8 @@ export function createApiRouter(): express.Router {
             String(body.rackLocation || '').trim(),
             Number(body.taxPercent || 0),
             String(body.status || 'ACTIVE'),
-            new Date().toISOString()
+            new Date().toISOString(),
+            baseUnitName, unit2Enabled, unit2Name, stripToTablet, unit3Enabled, unit3Name, boxToStrip
           );
         const newId = Number(r.lastInsertRowid);
 
@@ -635,7 +654,7 @@ export function createApiRouter(): express.Router {
         const openBatchNo = String(body.openingBatchNumber || '').trim();
         const openExpiry = String(body.openingExpiryDate || '').trim();
         if (openQtyBoxes > 0 && openBatchNo && openExpiry) {
-          const basePerBox = boxToStrip * stripToTablet;
+          const basePerBox = unit3Enabled ? boxToStrip * stripToTablet : unit2Enabled ? stripToTablet : 1;
           const qtyBase = Math.round(openQtyBoxes * basePerBox);
           const costBox = Math.round(Number(body.purchasePricePaisas || 0));
           const costPerBaseX100 = Math.round((costBox * 100) / basePerBox);
@@ -678,8 +697,13 @@ export function createApiRouter(): express.Router {
     const body = req.body as Record<string, unknown>;
     const name = String(body.name || '').trim();
     const barcode = String(body.barcode || '').trim();
-    const boxToStrip = Math.max(1, Number(body.boxToStrip || 1));
-    const stripToTablet = Math.max(1, Number(body.stripToTablet || 1));
+    const boxToStrip = Math.max(1, Number(body.unit3Factor || body.boxToStrip || 1));
+    const stripToTablet = Math.max(1, Number(body.unit2Factor || body.stripToTablet || 1));
+    const baseUnitName = String(body.baseUnitName || 'Tablet').trim();
+    const unit2Enabled = body.unit2Enabled === false ? 0 : 1;
+    const unit2Name = String(body.unit2Name || 'Strip').trim();
+    const unit3Enabled = body.unit3Enabled === false ? 0 : 1;
+    const unit3Name = String(body.unit3Name || 'Box').trim();
 
     if (!name || !barcode) {
       res.status(400).json({ error: 'Medicine name and barcode are required.' });
@@ -700,6 +724,7 @@ export function createApiRouter(): express.Router {
             name = ?, generic_name = ?, strength = ?, dosage_form = ?, brand = ?, manufacturer_id = ?, category_id = ?,
             barcode = ?, description = ?, purchase_price_paisas = ?, tablet_price_paisas = ?,
             strip_price_paisas = ?, box_price_paisas = ?, box_to_strip = ?, strip_to_tablet = ?,
+            base_unit_name = ?, unit2_enabled = ?, unit2_name = ?, unit2_factor = ?, unit3_enabled = ?, unit3_name = ?, unit3_factor = ?,
             default_supplier_id = ?, min_stock_base = ?, rack_location = ?, tax_percent = ?, status = ?
            WHERE id = ?`
         ).run(
@@ -718,6 +743,7 @@ export function createApiRouter(): express.Router {
           Math.round(Number(body.boxPricePaisas || 0)),
           boxToStrip,
           stripToTablet,
+          baseUnitName, unit2Enabled, unit2Name, stripToTablet, unit3Enabled, unit3Name, boxToStrip,
           body.defaultSupplierId ? Number(body.defaultSupplierId) : null,
           Math.max(0, Math.round(Number(body.minStockBase || 100))),
           String(body.rackLocation || '').trim(),
@@ -925,13 +951,14 @@ export function createApiRouter(): express.Router {
       runInTransaction((tx) => {
         const batch = tx
           .prepare(
-            `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.name as med_name
+            `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.unit2_enabled, m.unit3_enabled, m.name as med_name
              FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
           )
           .get(batchId) as
-          | { id: number; medicine_id: number; batch_number: string; qty_base: number; box_to_strip: number; strip_to_tablet: number; med_name: string }
+          | { id: number; medicine_id: number; batch_number: string; qty_base: number; box_to_strip: number; strip_to_tablet: number; unit2_enabled: number; unit3_enabled: number; med_name: string }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
+        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
 
         const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
         const delta = Math.round(qty * factor) * (adjustmentType === 'ADD' ? 1 : -1);
@@ -1186,11 +1213,14 @@ export function createApiRouter(): express.Router {
                 box_price_paisas: number;
                 box_to_strip: number;
                 strip_to_tablet: number;
+                unit2_enabled: number;
+                unit3_enabled: number;
                 tax_percent: number;
                 status: string;
               }
             | undefined;
           if (!med || med.status !== 'ACTIVE') throw new Error(`Medicine #${item.medicineId} is unavailable.`);
+          ensureSellingUnitEnabled(item.unit, med.unit2_enabled, med.unit3_enabled);
 
           const factor = getUnitFactor(item.unit, med.box_to_strip, med.strip_to_tablet);
           const qtyBaseNeeded = Math.round(item.qty * factor);
@@ -1733,6 +1763,7 @@ export function createApiRouter(): express.Router {
       purchaseDate?: string;
       discountPaisas?: number;
       taxPaisas?: number;
+      advanceTax236HPaisas?: number;
       paidPaisas?: number;
       paymentMethod?: 'CASH' | 'BANK' | 'CREDIT';
       notes?: string;
@@ -1770,7 +1801,9 @@ export function createApiRouter(): express.Router {
         }
 
         const headerDiscount = Math.max(0, Math.round(body.discountPaisas || 0));
-        const headerTax = Math.max(0, Math.round(body.taxPaisas || 0));
+        // Section 236H is recorded as a separate invoice-level advance-tax charge.
+        // It is not added to medicine batch cost; only the supplier invoice total includes it.
+        const headerTax = Math.max(0, Math.round(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0));
         const totalPaisas = Math.max(0, subtotalPaisas - headerDiscount + headerTax);
         const payMethod = body.paymentMethod || 'CASH';
         const paidPaisas = payMethod === 'CREDIT' ? 0 : Math.min(totalPaisas, Math.max(0, Math.round(body.paidPaisas || 0)));
@@ -1800,10 +1833,11 @@ export function createApiRouter(): express.Router {
         const purchaseId = Number(pRes.lastInsertRowid);
 
         for (const it of body.items) {
-          const med = tx.prepare('SELECT box_to_strip, strip_to_tablet FROM medicines WHERE id = ?').get(it.medicineId) as
-            | { box_to_strip: number; strip_to_tablet: number }
+          const med = tx.prepare('SELECT box_to_strip, strip_to_tablet, unit2_enabled, unit3_enabled FROM medicines WHERE id = ?').get(it.medicineId) as
+            | { box_to_strip: number; strip_to_tablet: number; unit2_enabled: number; unit3_enabled: number }
             | undefined;
           if (!med) throw new Error(`Medicine #${it.medicineId} not found.`);
+          ensureSellingUnitEnabled(it.unit, med.unit2_enabled, med.unit3_enabled);
 
           const factor = getUnitFactor(it.unit, med.box_to_strip, med.strip_to_tablet);
           const qtyBase = Math.round(it.qty * factor);
@@ -1912,7 +1946,8 @@ export function createApiRouter(): express.Router {
   router.post('/purchases/:id/edit-prices', requirePerm('purchases'), (req: AuthedRequest, res: Response) => {
     const purchaseId = Number(req.params.id);
     const body = req.body as { itemCosts?: Array<{ itemId: number; unitCostPaisas: number }> };
-    if (!Number.isInteger(purchaseId) || purchaseId <= 0 || !Array.isArray(body.itemCosts) || body.itemCosts.length === 0) {
+    const itemCosts = Array.isArray(body.itemCosts) ? body.itemCosts : [];
+    if (!Number.isInteger(purchaseId) || purchaseId <= 0 || itemCosts.length === 0) {
       res.status(400).json({ error: 'A valid purchase and updated item prices are required.' });
       return;
     }
@@ -1923,9 +1958,9 @@ export function createApiRouter(): express.Router {
           | undefined;
         if (!purchase) throw new Error('Purchase bill not found.');
         const items = tx.prepare('SELECT id, medicine_id, batch_id, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, batch_number FROM purchase_items WHERE purchase_id = ?').all(purchaseId) as Array<Record<string, unknown>>;
-        if (items.length !== body.itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
+        if (items.length !== itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
         const submitted = new Map<number, number>();
-        for (const entry of body.itemCosts) {
+        for (const entry of itemCosts) {
           if (!Number.isInteger(entry.itemId) || !Number.isFinite(entry.unitCostPaisas) || entry.unitCostPaisas < 0) {
             throw new Error('Every purchase price must be a valid non-negative amount.');
           }
@@ -2051,10 +2086,13 @@ export function createApiRouter(): express.Router {
               purchase_id: number | null;
               box_to_strip: number;
               strip_to_tablet: number;
+              unit2_enabled: number;
+              unit3_enabled: number;
               med_name: string;
             }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
+        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
 
         const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
         const qtyBase = Math.round(qty * factor);
@@ -2814,6 +2852,52 @@ export function createApiRouter(): express.Router {
     }
     writeAuditLog(db, req.user!.id, req.user!.username, 'UPDATE_USER', 'user', id, `Updated user #${id}`);
     res.json({ ok: true });
+  });
+
+  router.delete('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const target = db.prepare('SELECT id, username, role_id FROM users WHERE id = ?').get(id) as
+      | { id: number; username: string; role_id: number }
+      | undefined;
+    if (!target) { res.status(404).json({ error: 'User not found.' }); return; }
+    if (id === req.user!.id) { res.status(400).json({ error: 'You cannot delete your own signed-in account.' }); return; }
+    if (target.username === 'admin') { res.status(400).json({ error: 'The primary admin account is protected.' }); return; }
+    const role = db.prepare('SELECT name FROM roles WHERE id = ?').get(target.role_id) as { name: string } | undefined;
+    if (role?.name === 'Administrator') {
+      const count = db.prepare("SELECT COUNT(*) AS c FROM users u JOIN roles r ON r.id=u.role_id WHERE r.name='Administrator' AND u.active=1").get() as { c: number };
+      if (count.c <= 1) { res.status(400).json({ error: 'At least one active Administrator must remain.' }); return; }
+    }
+    // Retain the user row so historical sales and audit records keep their attribution,
+    // but permanently revoke access and anonymize the account.
+    db.prepare('UPDATE users SET username = ?, full_name = ?, active = 0, password_hash = ? WHERE id = ?')
+      .run('deleted_user_' + id, 'Deleted User', hashPassword(genSeqRef('DISABLED')), id);
+    writeAuditLog(db, req.user!.id, req.user!.username, 'DELETE_USER', 'user', id, `Revoked and anonymized user ${target.username}`);
+    res.json({ ok: true });
+  });
+
+  router.post('/admin/reset-test-data', (req: AuthedRequest, res: Response) => {
+    if (req.user!.roleName !== 'Administrator') { res.status(403).json({ error: 'Only an Administrator can reset test data.' }); return; }
+    const db = getDb();
+    try {
+      const backup = createDatabaseBackup('MANUAL', req.user!.username);
+      runInTransaction((tx) => {
+        const preserved = new Set(['users', 'roles', 'application_settings', 'backup_history', 'audit_logs', 'schema_migrations']);
+        const tables = tx.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid DESC").all() as Array<{ name: string }>;
+        for (const table of tables) {
+          if (!preserved.has(table.name)) tx.exec(`DELETE FROM "${table.name.replace(/"/g, '""')}"`);
+        }
+        const now = new Date().toISOString();
+        tx.prepare(`INSERT INTO customers
+          (name, phone, address, opening_balance_paisas, credit_limit_paisas, notes, is_walk_in, created_at)
+          VALUES ('Walk-in Customer', '', '', 0, 0, '', 1, ?)`).run(now);
+        tx.prepare('DELETE FROM audit_logs').run();
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'RESET_TEST_DATA', 'database', 'all', 'Business/test data cleared after verified pre-reset backup; users and settings preserved');
+      });
+      res.json({ ok: true, backupName: backup.backupName, message: 'Test data cleared. User accounts, roles, pharmacy settings, and the safety backup were preserved.' });
+    } catch (err) {
+      res.status(500).json({ error: 'Reset failed. No data should be considered cleared: ' + (err as Error).message });
+    }
   });
 
   // --- AUDIT LOGS ---

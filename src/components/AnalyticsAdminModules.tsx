@@ -160,6 +160,48 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
     await loadModeData();
   };
 
+  const handleEditUser = async (u: User) => {
+    const fullName = window.prompt('Edit full name:', u.fullName);
+    if (fullName === null) return;
+    if (!fullName.trim()) { setErr('Full name cannot be empty.'); return; }
+    const roleChoices = roles.map((r) => `${r.id} = ${r.name}`).join('\\n');
+    const roleText = window.prompt(`Enter role ID:\\n${roleChoices}`, String(u.roleId));
+    if (roleText === null) return;
+    const roleId = Number(roleText);
+    if (!roles.some((r) => r.id === roleId)) { setErr('Please enter a valid role ID.'); return; }
+    const newPassword = window.prompt('New password (leave blank to keep current password):', '');
+    if (newPassword === null) return;
+    if (newPassword && newPassword.length < 4) { setErr('Password must be at least 4 characters.'); return; }
+    try {
+      await apiFetch(`/api/users/${u.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ fullName: fullName.trim(), roleId, active: u.active, ...(newPassword ? { newPassword } : {}) }),
+      });
+      setMsg(`Updated user ${u.username}`);
+      await loadModeData();
+    } catch (e) { setErr((e as Error).message); }
+  };
+
+  const handleDeleteUser = async (u: User) => {
+    if (!window.confirm(`Delete access for ${u.fullName} (@${u.username})? Historical sales will remain attributed to a disabled user.`)) return;
+    try {
+      await apiFetch(`/api/users/${u.id}`, { method: 'DELETE' });
+      setMsg(`Deleted access for ${u.username}`);
+      await loadModeData();
+    } catch (e) { setErr((e as Error).message); }
+  };
+
+  const handleResetTestData = async () => {
+    const confirmed = window.confirm('This will permanently clear all medicines, stock, purchases, sales, returns, customers, suppliers, expenses, cashbook entries and daily sessions. Users, roles and pharmacy settings will remain. A full backup is created first. Continue?');
+    if (!confirmed) return;
+    try {
+      setErr('');
+      const result = await apiFetch<{ backupName: string; message: string }>('/api/admin/reset-test-data', { method: 'POST', body: JSON.stringify({}) });
+      setMsg(`Clean database ready. Safety backup: ${result.backupName}`);
+      await loadModeData();
+    } catch (e) { setErr((e as Error).message); }
+  };
+
   const handleCreateRole = async (e: FormEvent) => {
     e.preventDefault();
     setErr('');
@@ -575,9 +617,14 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
           {userTab === 'USERS' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#E2E8F0]">
-                  <h2 className="text-sm font-bold text-[#172B4D]">Pharmacy Users &amp; Access Control</h2>
-                  <p className="text-xs text-[#64748B]">Passwords stored with salted scrypt hashes</p>
+                <div className="px-4 py-3 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#172B4D]">Pharmacy Users &amp; Access Control</h2>
+                    <p className="text-xs text-[#64748B]">Passwords stored with salted scrypt hashes</p>
+                  </div>
+                  <button type="button" onClick={() => void handleResetTestData()} className="px-3 py-2 text-[11px] font-semibold text-white bg-[#B91C1C] rounded cursor-pointer whitespace-nowrap">
+                    Clear Test Data
+                  </button>
                 </div>
                 <table className="w-full text-xs">
                   <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
@@ -604,15 +651,19 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                           {u.active ? 'Active' : 'Disabled'}
                         </td>
                         <td className="px-4 py-2.5 text-right">
-                          {u.username !== 'admin' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleUserActive(u)}
-                              className="text-[#3978D5] hover:underline cursor-pointer"
-                            >
-                              {u.active ? 'Disable' : 'Enable'}
-                            </button>
-                          )}
+                          <div className="inline-flex items-center gap-2">
+                            {u.username !== 'admin' && u.active && (
+                              <button type="button" onClick={() => void handleEditUser(u)} className="text-[#3978D5] hover:underline cursor-pointer">Edit</button>
+                            )}
+                            {u.username !== 'admin' && (
+                              <button type="button" onClick={() => void handleToggleUserActive(u)} className="text-[#64748B] hover:underline cursor-pointer">
+                                {u.active ? 'Disable' : 'Enable'}
+                              </button>
+                            )}
+                            {u.username !== 'admin' && u.active && (
+                              <button type="button" onClick={() => void handleDeleteUser(u)} className="text-[#DC2626] hover:underline cursor-pointer">Delete</button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
