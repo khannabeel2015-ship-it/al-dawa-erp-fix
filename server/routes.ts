@@ -2861,15 +2861,59 @@ export function createApiRouter(): express.Router {
     res.json({ ok: true });
   });
 
-  router.get('/users', requirePerm('users'), (_req: AuthedRequest, res: Response) => {
+  router.delete('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid role ID.' });
+      return;
+    }
     const db = getDb();
+    const role = db.prepare('SELECT id, name FROM roles WHERE id = ?').get(id) as
+      | { id: number; name: string }
+      | undefined;
+    if (!role) {
+      res.status(404).json({ error: 'Role not found.' });
+      return;
+    }
+    if (role.name.toLowerCase() === 'administrator') {
+      res.status(400).json({ error: 'The Administrator role is protected.' });
+      return;
+    }
+    const assigned = db.prepare(
+      `SELECT COUNT(*) AS c FROM users
+       WHERE role_id = ? AND substr(username, 1, 13) <> 'deleted_user_'`
+    ).get(id) as { c: number };
+    if (assigned.c > 0) {
+      res.status(409).json({ error: 'This role is assigned to one or more users. Change those users to another role before deleting it.' });
+      return;
+    }
+    // Deleted accounts are anonymized and hidden from the user list. Reassign their
+    // now-inactive login rows to Administrator so the role can be removed safely;
+    // historical sales and audit rows retain their original user IDs.
+    const adminRole = db.prepare("SELECT id FROM roles WHERE lower(name) = 'administrator'").get() as { id: number } | undefined;
+    if (!adminRole) {
+      res.status(409).json({ error: 'Cannot delete this role because the protected Administrator role is missing.' });
+      return;
+    }
+    db.prepare("UPDATE users SET role_id = ? WHERE role_id = ? AND substr(username, 1, 13) = 'deleted_user_'").run(adminRole.id, id);
+    db.prepare('DELETE FROM roles WHERE id = ?').run(id);
+    writeAuditLog(db, req.user!.id, req.user!.username, 'DELETE_ROLE', 'role', id, `Deleted custom role ${role.name}`);
+    res.json({ ok: true });
+  });
+
+  router.get('/users', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const includeInactive = req.query.includeInactive === 'true';
     const rows = db
       .prepare(
         `SELECT u.id, u.username, u.full_name, u.role_id, u.active, u.last_login, u.created_at,
                 r.name as role_name, r.permissions_json
-         FROM users u JOIN roles r ON u.role_id = r.id ORDER BY u.id ASC`
+         FROM users u JOIN roles r ON u.role_id = r.id
+         WHERE substr(u.username, 1, 13) <> 'deleted_user_'
+           AND (? = 1 OR u.active = 1)
+         ORDER BY u.id ASC`
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(includeInactive ? 1 : 0) as Array<Record<string, unknown>>;
 
     res.json(
       rows.map((r) => ({
