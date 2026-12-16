@@ -948,7 +948,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                     <label className="block font-semibold text-[#172B4D] mb-1">Dosage form *</label>
                     <select value={medForm.dosageForm} onChange={(e) => {
                       const form = e.target.value;
-                      const base = ({ Tablet: 'Tablet', Capsule: 'Capsule', Syrup: 'Bottle', Injection: 'Vial', Drops: 'Bottle', Cream: 'Tube', Ointment: 'Tube', Sachet: 'Sachet', Suspension: 'Bottle', Lotion: 'Bottle', Gel: 'Tube } as Record<string, string>)[form] || medForm.baseUnitName;
+                      const base = ({ Tablet: 'Tablet', Capsule: 'Capsule', Syrup: 'Bottle', Injection: 'Vial', Drops: 'Bottle', Cream: 'Tube', Ointment: 'Tube', Sachet: 'Sachet', Suspension: 'Bottle', Lotion: 'Bottle', Gel: 'Tube' } as Record<string, string>)[form] || medForm.baseUnitName;
                       const multi = form === 'Tablet' || form === 'Capsule';
                       setAutoUnitPrices(true);
                       setMedForm(current => ({ ...current, dosageForm: form, baseUnitName: base, unit2Enabled: multi, unit3Enabled: multi, unit2Name: multi ? 'Strip' : current.unit2Name, unit3Name: multi ? 'Box' : current.unit3Name }));
