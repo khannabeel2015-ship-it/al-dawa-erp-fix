@@ -2756,11 +2756,22 @@ export function createApiRouter(): express.Router {
       return;
     }
     const db = getDb();
-    const r = db
-      .prepare('INSERT INTO roles (name, description, permissions_json) VALUES (?, ?, ?)')
-      .run(name.trim(), description || '', JSON.stringify(permissions || []));
-    writeAuditLog(db, req.user!.id, req.user!.username, 'CREATE_ROLE', 'role', Number(r.lastInsertRowid), `Created role ${name.trim()}`);
-    res.status(201).json({ id: Number(r.lastInsertRowid) });
+    const cleanName = name.trim();
+    const existing = db.prepare('SELECT id FROM roles WHERE lower(name) = lower(?)').get(cleanName);
+    if (existing) {
+      res.status(409).json({ error: 'A role with this name already exists. Please choose a different name.' });
+      return;
+    }
+    try {
+      const r = db
+        .prepare('INSERT INTO roles (name, description, permissions_json) VALUES (?, ?, ?)')
+        .run(cleanName, description || '', JSON.stringify(permissions || []));
+      writeAuditLog(db, req.user!.id, req.user!.username, 'CREATE_ROLE', 'role', Number(r.lastInsertRowid), `Created role ${cleanName}`);
+      res.status(201).json({ id: Number(r.lastInsertRowid) });
+    } catch (err) {
+      console.error('Create custom role failed:', err);
+      res.status(500).json({ error: 'Could not create custom role: ' + (err as Error).message });
+    }
   });
 
   router.put('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
