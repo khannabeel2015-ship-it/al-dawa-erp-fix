@@ -57,6 +57,8 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   const [pendingRestore, setPendingRestore] = useState<{ id: number; name: string } | null>(null);
 
   const [newUser, setNewUser] = useState({ username: '', fullName: '', password: '', roleId: '' });
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editUserForm, setEditUserForm] = useState({ fullName: '', roleId: '', newPassword: '' });
   const [newRoleName, setNewRoleName] = useState('');
   const [newRolePerms, setNewRolePerms] = useState<PermissionKey[]>(['pos', 'sales']);
 
@@ -160,26 +162,40 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
     await loadModeData();
   };
 
-  const handleEditUser = async (u: User) => {
-    const fullName = window.prompt('Edit full name:', u.fullName);
-    if (fullName === null) return;
-    if (!fullName.trim()) { setErr('Full name cannot be empty.'); return; }
-    const roleChoices = roles.map((r) => `${r.id} = ${r.name}`).join('\\n');
-    const roleText = window.prompt(`Enter role ID:\\n${roleChoices}`, String(u.roleId));
-    if (roleText === null) return;
-    const roleId = Number(roleText);
-    if (!roles.some((r) => r.id === roleId)) { setErr('Please enter a valid role ID.'); return; }
-    const newPassword = window.prompt('New password (leave blank to keep current password):', '');
-    if (newPassword === null) return;
-    if (newPassword && newPassword.length < 4) { setErr('Password must be at least 4 characters.'); return; }
+  const handleEditUser = (u: User) => {
+    setErr('');
+    setMsg('');
+    setEditingUser(u);
+    setEditUserForm({ fullName: u.fullName, roleId: String(u.roleId), newPassword: '' });
+  };
+
+  const handleSaveEditedUser = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    const roleId = Number(editUserForm.roleId);
+    if (!editUserForm.fullName.trim()) { setErr('Full name cannot be empty.'); return; }
+    if (!roles.some((r) => r.id === roleId)) { setErr('Please select a valid role.'); return; }
+    if (editUserForm.newPassword && editUserForm.newPassword.length < 4) {
+      setErr('Password must be at least 4 characters.');
+      return;
+    }
     try {
-      await apiFetch(`/api/users/${u.id}`, {
+      setErr('');
+      await apiFetch(`/api/users/${editingUser.id}`, {
         method: 'PUT',
-        body: JSON.stringify({ fullName: fullName.trim(), roleId, active: u.active, ...(newPassword ? { newPassword } : {}) }),
+        body: JSON.stringify({
+          fullName: editUserForm.fullName.trim(),
+          roleId,
+          active: editingUser.active,
+          ...(editUserForm.newPassword ? { newPassword: editUserForm.newPassword } : {}),
+        }),
       });
-      setMsg(`Updated user ${u.username}`);
+      setMsg(`Updated user ${editingUser.username}`);
+      setEditingUser(null);
       await loadModeData();
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) {
+      setErr((e as Error).message);
+    }
   };
 
   const handleDeleteUser = async (u: User) => {
@@ -743,6 +759,35 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                   </button>
                 </form>
               </div>
+            </div>
+          )}
+
+          {editingUser && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B4D]/50 p-4" role="dialog" aria-modal="true" aria-labelledby="edit-user-title">
+              <form onSubmit={handleSaveEditedUser} className="w-full max-w-md rounded-lg border border-[#E2E8F0] bg-white p-5 shadow-xl space-y-4 text-xs">
+                <div>
+                  <h3 id="edit-user-title" className="text-base font-bold text-[#172B4D]">Edit User Account</h3>
+                  <p className="mt-1 text-[#64748B]">Username: <span className="font-mono font-semibold">@{editingUser.username}</span></p>
+                </div>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#334155]">Full Name</span>
+                  <input required autoFocus value={editUserForm.fullName} onChange={(e) => setEditUserForm({ ...editUserForm, fullName: e.target.value })} className="w-full rounded border border-[#CBD5E1] px-3 py-2" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#334155]">Role</span>
+                  <select value={editUserForm.roleId} onChange={(e) => setEditUserForm({ ...editUserForm, roleId: e.target.value })} className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2">
+                    {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#334155]">New Password <span className="font-normal text-[#64748B]">(leave blank to keep current)</span></span>
+                  <input type="password" minLength={4} value={editUserForm.newPassword} onChange={(e) => setEditUserForm({ ...editUserForm, newPassword: e.target.value })} placeholder="Enter new password (optional)" className="w-full rounded border border-[#CBD5E1] px-3 py-2" />
+                </label>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setEditingUser(null)} className="rounded border border-[#CBD5E1] px-4 py-2 text-[#475569] hover:bg-[#F8FAFC]">Cancel</button>
+                  <button type="submit" className="rounded bg-[#3978D5] px-4 py-2 font-semibold text-white hover:bg-[#2D63B5]">Save Changes</button>
+                </div>
+              </form>
             </div>
           )}
 
