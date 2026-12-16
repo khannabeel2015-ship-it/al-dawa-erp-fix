@@ -51,6 +51,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [showDisabledUsers, setShowDisabledUsers] = useState(false);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [integrityResult, setIntegrityResult] = useState<{ sqliteIntegrity: string; foreignKeyViolations: number; checkedAt: string } | null>(null);
@@ -117,7 +118,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
         setReport(rep);
       } else if (mode === 'users') {
         const [u, r, a] = await Promise.all([
-          apiFetch<User[]>('/api/users'),
+          apiFetch<User[]>(`/api/users${showDisabledUsers ? '?includeInactive=true' : ''}`),
           apiFetch<Role[]>('/api/roles'),
           apiFetch<AuditLog[]>('/api/audit-logs'),
         ]);
@@ -136,7 +137,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
   useEffect(() => {
     void loadModeData();
-  }, [mode, fromDate, toDate]);
+  }, [mode, fromDate, toDate, showDisabledUsers]);
 
   const handleCreateUser = async (e: FormEvent) => {
     e.preventDefault();
@@ -231,6 +232,22 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
       await loadModeData();
     } catch (e2) {
       setErr((e2 as Error).message);
+    }
+  };
+
+  const handleDeleteRole = async (role: Role) => {
+    if (role.name.toLowerCase() === 'administrator') {
+      setErr('The Administrator role is protected.');
+      return;
+    }
+    if (!window.confirm(`Delete custom role "${role.name}"? This cannot be undone.`)) return;
+    try {
+      setErr('');
+      await apiFetch(`/api/roles/${role.id}`, { method: 'DELETE' });
+      setMsg(`Deleted role ${role.name}`);
+      await loadModeData();
+    } catch (e) {
+      setErr((e as Error).message);
     }
   };
 
@@ -638,9 +655,14 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                     <h2 className="text-sm font-bold text-[#172B4D]">Pharmacy Users &amp; Access Control</h2>
                     <p className="text-xs text-[#64748B]">Passwords stored with salted scrypt hashes</p>
                   </div>
-                  <button type="button" onClick={() => void handleResetTestData()} className="px-3 py-2 text-[11px] font-semibold text-white bg-[#B91C1C] rounded cursor-pointer whitespace-nowrap">
-                    Clear Test Data
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setShowDisabledUsers((v) => !v)} className="px-3 py-2 text-[11px] font-semibold border border-[#CBD5E1] text-[#334155] rounded cursor-pointer whitespace-nowrap">
+                      {showDisabledUsers ? 'Hide Disabled' : 'Show Disabled'}
+                    </button>
+                    <button type="button" onClick={() => void handleResetTestData()} className="px-3 py-2 text-[11px] font-semibold text-white bg-[#B91C1C] rounded cursor-pointer whitespace-nowrap">
+                      Clear Test Data
+                    </button>
+                  </div>
                 </div>
                 <table className="w-full text-xs">
                   <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
@@ -729,6 +751,28 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                     Add User
                   </button>
                 </form>
+
+                <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                    <h3 className="text-sm font-bold text-[#172B4D]">Existing Roles</h3>
+                  </div>
+                  <div className="divide-y divide-[#E2E8F0]">
+                    {roles.map((role) => (
+                      <div key={role.id} className="px-4 py-3 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#172B4D]">{role.name}</div>
+                          <div className="text-[11px] text-[#64748B] mt-1">{role.permissions.length} permissions</div>
+                        </div>
+                        {role.name.toLowerCase() === 'administrator' ? (
+                          <span className="text-[10px] text-[#64748B] whitespace-nowrap">Protected</span>
+                        ) : (
+                          <button type="button" onClick={() => void handleDeleteRole(role)} className="px-2 py-1 text-[#DC2626] hover:underline cursor-pointer whitespace-nowrap">Delete Role</button>
+                        )}
+                      </div>
+                    ))}
+                    {roles.length === 0 && <div className="px-4 py-4 text-xs text-[#64748B]">No roles found.</div>}
+                  </div>
+                </div>
 
                 <form onSubmit={handleCreateRole} className="bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3 text-xs">
                   <h3 className="text-sm font-bold text-[#172B4D]">Create Custom Role</h3>
