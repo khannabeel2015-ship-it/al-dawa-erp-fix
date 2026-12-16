@@ -2845,19 +2845,27 @@ export function createApiRouter(): express.Router {
       newPassword?: string;
     };
     const db = getDb();
+    const target = db.prepare('SELECT username, role_id FROM users WHERE id = ?').get(id) as
+      | { username: string; role_id: number }
+      | undefined;
+    if (!target) { res.status(404).json({ error: 'User not found.' }); return; }
+    // The primary admin profile may be renamed and its password changed, but its
+    // Administrator role and active access must never be removed through this route.
+    const safeRoleId = target.username === 'admin' ? target.role_id : Number(roleId);
+    const safeActive = target.username === 'admin' ? 1 : (active ? 1 : 0);
     if (newPassword && newPassword.length >= 4) {
       db.prepare('UPDATE users SET full_name = ?, role_id = ?, active = ?, password_hash = ? WHERE id = ?').run(
         String(fullName || '').trim(),
-        Number(roleId),
-        active ? 1 : 0,
+        safeRoleId,
+        safeActive,
         hashPassword(newPassword),
         id
       );
     } else {
       db.prepare('UPDATE users SET full_name = ?, role_id = ?, active = ? WHERE id = ?').run(
         String(fullName || '').trim(),
-        Number(roleId),
-        active ? 1 : 0,
+        safeRoleId,
+        safeActive,
         id
       );
     }
