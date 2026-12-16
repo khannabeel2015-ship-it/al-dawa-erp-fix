@@ -789,46 +789,120 @@ export function createApiRouter(): express.Router {
 
     let imported = 0;
     let skipped = 0;
+    let autoBarcodes = 0;
+    let inactive = 0;
+    const numberValue = (value: unknown, fallback = 0): number => {
+      if (value === undefined || value === null || String(value).trim() === '') return fallback;
+      const parsed = Number(String(value).replace(/,/g, '').trim());
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+
     runInTransaction((tx) => {
-      for (const r of rows) {
-        const name = (r.name || r.Name || '').trim();
-        const barcode = (r.barcode || r.Barcode || '').trim();
-        if (!name || !barcode) {
+      rows.forEach((r, index) => {
+        const name = String(r.name || r.Name || '').trim();
+        if (!name) {
           skipped++;
-          continue;
+          return;
         }
-        const dup = tx.prepare('SELECT id FROM medicines WHERE barcode = ? OR lower(name) = lower(?)').get(barcode, name);
-        if (dup) {
+        const duplicateName = tx.prepare('SELECT id FROM medicines WHERE lower(name) = lower(?)').get(name);
+        if (duplicateName) {
           skipped++;
-          continue;
+          return;
         }
+
+        const baseUnitName = String(r.baseUnitName || r.unit1_name || r.unit_name || 'Tablet').trim() || 'Tablet';
+        const isTabletOrCapsule = /^(tablet|capsule|cap)$/i.test(baseUnitName);
+        const unit2Enabled = isTabletOrCapsule ? 1 : 0;
+        const unit3Enabled = isTabletOrCapsule ? 1 : 0;
+        const stripToTablet = isTabletOrCapsule
+          ? Math.max(1, Math.round(numberValue(r.unit2Factor || r.strip_units || r.stripToTablet, 10)))
+          : 1;
+        const boxToStrip = isTabletOrCapsule
+          ? Math.max(1, Math.round(numberValue(r.unit3Factor || r.box_strips || r.boxToStrip, 10)))
+          : 1;
+
+        let tabletPrice = numberValue(r.tabletPrice ?? r.tablet_price, 0);
+        let stripPrice = numberValue(r.stripPrice ?? r.strip_price, 0);
+        let boxPrice = numberValue(r.boxPrice ?? r.box_price, 0);
+        if (isTabletOrCapsule) {
+          if (boxPrice > 0) {
+            if (stripPrice <= 0) stripPrice = boxPrice / boxToStrip;
+            if (tabletPrice <= 0) tabletPrice = stripPrice / stripToTablet;
+          } else if (stripPrice > 0) {
+            if (tabletPrice <= 0) tabletPrice = stripPrice / stripToTablet;
+            if (boxPrice <= 0) boxPrice = stripPrice * boxToStrip;
+          } else if (tabletPrice > 0) {
+            if (stripPrice <= 0) stripPrice = tabletPrice * stripToTablet;
+            if (boxPrice <= 0) boxPrice = stripPrice * boxToStrip;
+          }
+        } else {
+          const singleUnitPrice = tabletPrice > 0 ? tabletPrice : stripPrice > 0 ? stripPrice : boxPrice;
+          tabletPrice = singleUnitPrice;
+          stripPrice = 0;
+          boxPrice = 0;
+        }
+
+        const hasSellingPrice = tabletPrice > 0 || stripPrice > 0 || boxPrice > 0;
+        const requestedStatus = String(r.status || (hasSellingPrice ? 'ACTIVE' : 'INACTIVE')).trim().toUpperCase();
+        const status = requestedStatus === 'INACTIVE' || !hasSellingPrice ? 'INACTIVE' : 'ACTIVE';
+
+        let barcode = String(r.barcode || r.Barcode || '').trim();
+        if (!barcode) {
+          let suffix = index + 1;
+          do {
+            barcode = 'ADM' + String(suffix).padStart(8, '0');
+            suffix++;
+          } while (tx.prepare('SELECT id FROM medicines WHERE barcode = ?').get(barcode));
+          autoBarcodes++;
+        }
+        const duplicateBarcode = tx.prepare('SELECT id FROM medicines WHERE barcode = ?').get(barcode);
+        if (duplicateBarcode) {
+          skipped++;
+          return;
+        }
+
+        const dosageForm = String(r.dosageForm || r.dosage_form || baseUnitName).trim() || baseUnitName;
+        const unit2Name = unit2Enabled ? String(r.unit2Name || r.unit2_name || 'Strip').trim() || 'Strip' : '';
+        const unit3Name = unit3Enabled ? String(r.unit3Name || r.unit3_name || 'Box').trim() || 'Box' : '';
         tx.prepare(
-          `INSERT INTO medicines (
-            name, generic_name, strength, dosage_form, brand, barcode, purchase_price_paisas, tablet_price_paisas,
-            strip_price_paisas, box_price_paisas, box_to_strip, strip_to_tablet, min_stock_base, rack_location, status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`
+          'INSERT INTO medicines (' +
+          'name, generic_name, strength, dosage_form, brand, barcode, description, ' +
+          'purchase_price_paisas, tablet_price_paisas, strip_price_paisas, box_price_paisas, ' +
+          'box_to_strip, strip_to_tablet, min_stock_base, rack_location, status, created_at, ' +
+          'base_unit_name, unit2_enabled, unit2_name, unit2_factor, unit3_enabled, unit3_name, unit3_factor' +
+          ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).run(
           name,
-          (r.genericName || r.generic_name || '').trim(),
-          (r.strength || '').trim(),
-          (r.dosageForm || r.dosage_form || 'Tablet').trim(),
-          (r.brand || '').trim(),
+          String(r.genericName || r.generic_name || '').trim(),
+          String(r.strength || '').trim(),
+          dosageForm,
+          String(r.brand || '').trim(),
           barcode,
-          Math.round(Number(r.purchasePrice || 0) * 100),
-          Math.round(Number(r.tabletPrice || 0) * 100),
-          Math.round(Number(r.stripPrice || 0) * 100),
-          Math.round(Number(r.boxPrice || 0) * 100),
-          Math.max(1, Number(r.boxToStrip || 10)),
-          Math.max(1, Number(r.stripToTablet || 10)),
-          Math.max(0, Number(r.minStockBase || 100)),
-          (r.rackLocation || '').trim(),
-          new Date().toISOString()
+          String(r.description || '').trim(),
+          Math.round(numberValue(r.purchasePrice || r.purchase_price, 0) * 100),
+          Math.round(tabletPrice * 100),
+          Math.round(stripPrice * 100),
+          Math.round(boxPrice * 100),
+          boxToStrip,
+          stripToTablet,
+          Math.max(0, Math.round(numberValue(r.minStockBase || r.reorder_level, 100))),
+          String(r.rackLocation || r.shelf_location || '').trim(),
+          status,
+          new Date().toISOString(),
+          baseUnitName,
+          unit2Enabled,
+          unit2Name,
+          stripToTablet,
+          unit3Enabled,
+          unit3Name,
+          boxToStrip
         );
         imported++;
-      }
-      writeAuditLog(tx, req.user!.id, req.user!.username, 'CSV_IMPORT_MEDICINES', 'medicine', 'bulk', `Imported ${imported}, skipped ${skipped}`);
+        if (status === 'INACTIVE') inactive++;
+      });
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'CSV_IMPORT_MEDICINES', 'medicine', 'bulk', 'Imported ' + imported + ', skipped ' + skipped + ', generated barcodes ' + autoBarcodes + ', inactive ' + inactive);
     });
-    res.json({ imported, skipped });
+    res.json({ imported, skipped, autoBarcodes, inactive });
   });
 
   // --- BATCHES, EXPIRY & STOCK ADJUSTMENTS ---
