@@ -52,7 +52,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: ['node13.14'],
+  target: ['node12'],
   external: ['vite', 'node:sqlite'],
   logLevel: 'info',
 });
