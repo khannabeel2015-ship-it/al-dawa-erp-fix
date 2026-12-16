@@ -58,6 +58,7 @@ export function TransactionsModules({
   const [purDate, setPurDate] = useState(new Date().toISOString().slice(0, 10));
   const [purPayMethod, setPurPayMethod] = useState<'CASH' | 'BANK' | 'CREDIT'>('CASH');
   const [purPaidRupees, setPurPaidRupees] = useState('');
+  const [pur236HRupees, setPur236HRupees] = useState('0');
   const [purItems, setPurItems] = useState<
     Array<{
       medicineId: string;
@@ -195,6 +196,7 @@ export function TransactionsModules({
         purchaseDate: purDate,
         paymentMethod: purPayMethod,
         paidPaisas: purPayMethod === 'CREDIT' ? 0 : toPaisas(purPaidRupees),
+        advanceTax236HPaisas: toPaisas(pur236HRupees),
         items: purItems.map((it) => ({
           medicineId: Number(it.medicineId),
           batchNumber: it.batchNumber,
@@ -315,6 +317,8 @@ export function TransactionsModules({
   }, [sales, searchQuery]);
 
   const purComputedTotal = purItems.reduce((acc, it) => acc + (Number(it.qty) || 0) * toPaisas(it.unitCostRupees), 0);
+  const pur236HPaisas = toPaisas(pur236HRupees);
+  const purInvoiceTotal = purComputedTotal + pur236HPaisas;
 
   return (
     <div className="space-y-4">
@@ -411,6 +415,7 @@ export function TransactionsModules({
                   <th className="text-left font-semibold px-3 py-2.5">Supplier</th>
                   <th className="text-left font-semibold px-3 py-2.5">Supplier Invoice</th>
                   <th className="text-left font-semibold px-3 py-2.5">Date</th>
+                  <th className="text-right font-semibold px-3 py-2.5">236H</th>
                   <th className="text-right font-semibold px-3 py-2.5">Total</th>
                   <th className="text-right font-semibold px-3 py-2.5">Paid</th>
                   <th className="text-right font-semibold px-3 py-2.5">Supplier Due</th>
@@ -424,6 +429,7 @@ export function TransactionsModules({
                     <td className="px-3 py-2.5 text-[#172B4D]">{p.supplierName}</td>
                     <td className="px-3 py-2.5 font-mono text-[#64748B]">{p.supplierInvoiceNo || '-'}</td>
                     <td className="px-3 py-2.5 font-mono text-[#64748B]">{p.purchaseDate}</td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#64748B]">{formatPkr(p.taxPaisas || 0)}</td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold">{formatPkr(p.totalPaisas)}</td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#16A34A]">{formatPkr(p.paidPaisas)}</td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#D97706]">
@@ -1033,8 +1039,22 @@ export function TransactionsModules({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#E2E8F0]">
-                <div className="font-mono text-sm font-bold text-[#172B4D]">
-                  Bill Total: {formatPkr(purComputedTotal)}
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <label className="font-semibold">Section 236H (PKR):</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={pur236HRupees}
+                      onChange={(e) => setPur236HRupees(e.target.value)}
+                      className="w-32 px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
+                    />
+                  </div>
+                  <div className="text-[10px] text-[#64748B]">Enter the 236H amount shown on the supplier invoice. It is tracked separately from medicine stock cost.</div>
+                  <div className="font-mono text-sm font-bold text-[#172B4D]">
+                    Bill Total: {formatPkr(purInvoiceTotal)}
+                  </div>
                 </div>
                 {purPayMethod !== 'CREDIT' && (
                   <div className="flex items-center gap-2">
@@ -1043,7 +1063,7 @@ export function TransactionsModules({
                       type="number"
                       value={purPaidRupees}
                       onChange={(e) => setPurPaidRupees(e.target.value)}
-                      placeholder={(purComputedTotal / 100).toFixed(2)}
+                      placeholder={(purInvoiceTotal / 100).toFixed(2)}
                       className="w-32 px-2.5 py-1.5 font-mono border border-[#E2E8F0] rounded"
                     />
                   </div>

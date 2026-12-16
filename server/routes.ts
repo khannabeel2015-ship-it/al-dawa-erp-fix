@@ -1763,6 +1763,7 @@ export function createApiRouter(): express.Router {
       purchaseDate?: string;
       discountPaisas?: number;
       taxPaisas?: number;
+      advanceTax236HPaisas?: number;
       paidPaisas?: number;
       paymentMethod?: 'CASH' | 'BANK' | 'CREDIT';
       notes?: string;
@@ -1800,7 +1801,9 @@ export function createApiRouter(): express.Router {
         }
 
         const headerDiscount = Math.max(0, Math.round(body.discountPaisas || 0));
-        const headerTax = Math.max(0, Math.round(body.taxPaisas || 0));
+        // Section 236H is recorded as a separate invoice-level advance-tax charge.
+        // It is not added to medicine batch cost; only the supplier invoice total includes it.
+        const headerTax = Math.max(0, Math.round(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0));
         const totalPaisas = Math.max(0, subtotalPaisas - headerDiscount + headerTax);
         const payMethod = body.paymentMethod || 'CASH';
         const paidPaisas = payMethod === 'CREDIT' ? 0 : Math.min(totalPaisas, Math.max(0, Math.round(body.paidPaisas || 0)));
