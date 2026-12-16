@@ -668,7 +668,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                            {u.username !== 'admin' && u.active && (
+                            {u.active && (
                               <button type="button" onClick={() => void handleEditUser(u)} className="inline-flex items-center px-2.5 py-1 rounded border border-[#3978D5] bg-[#EFF6FF] text-[#1D4ED8] font-semibold hover:bg-[#DBEAFE] cursor-pointer">Edit User</button>
                             )}
                             {u.username !== 'admin' && (
@@ -774,8 +774,8 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                   <input required autoFocus value={editUserForm.fullName} onChange={(e) => setEditUserForm({ ...editUserForm, fullName: e.target.value })} className="w-full rounded border border-[#CBD5E1] px-3 py-2" />
                 </label>
                 <label className="block space-y-1">
-                  <span className="font-semibold text-[#334155]">Role</span>
-                  <select value={editUserForm.roleId} onChange={(e) => setEditUserForm({ ...editUserForm, roleId: e.target.value })} className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2">
+                  <span className="font-semibold text-[#334155]">Role{editingUser.username === 'admin' ? ' (protected)' : ''}</span>
+                  <select disabled={editingUser.username === 'admin'} value={editUserForm.roleId} onChange={(e) => setEditUserForm({ ...editUserForm, roleId: e.target.value })} className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2 disabled:bg-[#F1F5F9] disabled:text-[#64748B]">
                     {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
                 </label>
