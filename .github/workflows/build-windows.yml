@@ -54,7 +54,7 @@ jobs:
           zip -qr AL-Dawa-Medicos-Windows.zip AL-Dawa-Medicos
 
       - name: Upload Windows package
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: AL-Dawa-Medicos-Windows
           path: release/AL-Dawa-Medicos-Windows.zip
