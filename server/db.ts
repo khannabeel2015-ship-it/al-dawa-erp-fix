@@ -1014,6 +1014,31 @@ const MIGRATIONS: Migration[] = [
       UPDATE medicines SET unit2_factor = strip_to_tablet, unit3_factor = box_to_strip;
       UPDATE medicines SET base_unit_name = CASE lower(dosage_form) WHEN 'syrup' THEN 'Bottle' WHEN 'injection' THEN 'Vial' WHEN 'drops' THEN 'Bottle' WHEN 'cream' THEN 'Tube' WHEN 'ointment' THEN 'Tube' WHEN 'gel' THEN 'Tube' WHEN 'sachet' THEN 'Sachet' ELSE 'Tablet' END;
     `,
+  },
+  {
+    version: 6,
+    name: 'correct_legacy_medicine_selling_units',
+    sql: `
+      UPDATE medicines
+      SET base_unit_name = CASE lower(dosage_form)
+        WHEN 'capsule' THEN 'Capsule'
+        WHEN 'cap' THEN 'Capsule'
+        WHEN 'syrup' THEN 'Bottle'
+        WHEN 'suspension' THEN 'Bottle'
+        WHEN 'lotion' THEN 'Bottle'
+        WHEN 'drops' THEN 'Bottle'
+        WHEN 'injection' THEN 'Vial'
+        WHEN 'cream' THEN 'Tube'
+        WHEN 'ointment' THEN 'Tube'
+        WHEN 'gel' THEN 'Tube'
+        WHEN 'sachet' THEN 'Sachet'
+        WHEN 'effervescent tablet' THEN 'Tablet'
+        ELSE base_unit_name
+      END;
+      UPDATE medicines
+      SET unit2_enabled = 0, unit2_name = '', unit3_enabled = 0, unit3_name = ''
+      WHERE lower(dosage_form) NOT IN ('tablet', 'capsule', 'cap', 'effervescent tablet');
+    `,
   }
 ];
 
