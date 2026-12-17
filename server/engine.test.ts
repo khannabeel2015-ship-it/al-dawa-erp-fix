@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { replaceDatabaseFile } from './db.ts';
+import initSqlJs from 'sql.js';
+import { recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
 import {
   DB_PATH,
   getActiveSqliteDriver,
@@ -156,6 +157,53 @@ test('Failed Windows-style database replacement restores the previous database',
     assert.equal(fs.existsSync(`${database}.previous`), false);
   } finally {
     fs.renameSync = originalRename;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('Corrupt main database is recovered from a valid previous snapshot without deleting it', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-recovery-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const previous = `${database}.previous`;
+  const db = new SQL.Database();
+  db.run('CREATE TABLE recovery_test (value TEXT)');
+  db.run("INSERT INTO recovery_test VALUES ('saved-pharmacy-data')");
+  const validBytes = Buffer.from(db.export());
+  db.close();
+
+  try {
+    fs.writeFileSync(database, 'corrupt-database-bytes');
+    fs.writeFileSync(previous, validBytes);
+    recoverDatabaseFile(database, SQL);
+
+    const recovered = new SQL.Database(new Uint8Array(fs.readFileSync(database)));
+    try {
+      const rows = recovered.exec('SELECT value FROM recovery_test');
+      assert.equal(rows[0].values[0][0], 'saved-pharmacy-data');
+    } finally {
+      recovered.close();
+    }
+    assert.equal(fs.existsSync(previous), false);
+    assert.equal(fs.readdirSync(dir).some((name) => name.startsWith('al_dawa_medicos.db.corrupt-')), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Unrecoverable database files are preserved and startup fails safely', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-no-recovery-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const previous = `${database}.previous`;
+  try {
+    fs.writeFileSync(database, 'corrupt-main');
+    fs.writeFileSync(previous, 'corrupt-previous');
+    assert.throws(() => recoverDatabaseFile(database, SQL), /failed its integrity check/);
+    assert.equal(fs.readFileSync(database, 'utf8'), 'corrupt-main');
+    assert.equal(fs.readFileSync(previous, 'utf8'), 'corrupt-previous');
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
