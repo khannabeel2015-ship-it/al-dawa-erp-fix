@@ -52,15 +52,16 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: ['node13.14'],
+  target: ['node12'],
   external: ['vite', 'node:sqlite'],
   logLevel: 'info',
 });
 
 fs.copyFileSync(wasmSrc, path.join(outDir, 'sql-wasm.wasm'));
-// Use the standalone Node 13.14 runtime instead of Electron's embedded Node.
-// This avoids the Windows 7 Electron/Node timer assertion seen on affected PCs.
-await downloadFile('https://nodejs.org/dist/v13.14.0/win-x64/node.exe', nodeExe);
+// Node 12.22.12 is the final official Node.js release line that supports
+// Windows 7. This runtime choice does not rule out hardware/firmware timer
+// counter problems on an individual PC; those require on-device verification.
+await downloadFile('https://nodejs.org/dist/v12.22.12/win-x64/node.exe', nodeExe);
 fs.cpSync(distDir, publicOut, { recursive: true, force: true });
 
 requireFile(path.join(outDir, 'server.cjs'), 'bundled Node.js server');
@@ -70,6 +71,6 @@ requireFile(path.join(publicOut, 'index.html'), 'copied frontend');
 
 console.log('Windows 7 standalone bundle verified:');
 console.log('  win7-dist/server.cjs');
-console.log('  win7-dist/node.exe (Node 13.14.0 for Windows 7)');
+console.log('  win7-dist/node.exe (Node 12.22.12 for Windows 7)');
 console.log('  win7-dist/sql-wasm.wasm');
 console.log('  win7-dist/public/index.html');

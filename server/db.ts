@@ -3,6 +3,7 @@ import path from 'path';
 import { createRequire } from 'module';
 import initSqlJs from 'sql.js';
 import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
+import { getBusinessDate } from './business-date.ts';
 
 const DATA_DIR = path.resolve(process.env.ALDAWA_DATA_DIR || path.join(process.cwd(), 'data'));
 const BACKUP_DIR = path.resolve(process.env.ALDAWA_BACKUP_DIR || path.join(process.cwd(), 'backups'));
@@ -35,6 +36,9 @@ type NodeSqliteModule = {
 let dbInstance: DbLike | null = null;
 let activeDriver: 'node:sqlite' | 'sql.js' | null = null;
 let cachedSqlJs: SqlJsStatic | null = null;
+
+let lastSuccessfulPersistAt: string | null = null;
+let lastPersistError: string | null = null;
 
 function getRuntimeRequire(): NodeRequire | null {
   if (typeof require === 'function') {
@@ -71,6 +75,101 @@ function sanitizeParams(params: unknown[]): Array<string | number | Uint8Array |
   });
 }
 
+/**
+ * Windows does not reliably allow rename(temp, existingDatabase) to replace an
+ * existing file. Keep a recoverable previous copy while swapping the database.
+ * This also recovers safely if Windows shuts down between the two renames.
+ */
+export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
+  const previousPath = `${filePath}.previous`;
+  const tempPath = `${filePath}.tmp`;
+
+  const isValidDatabase = (candidatePath: string): boolean => {
+    if (!fs.existsSync(candidatePath)) return false;
+    let candidate: SqlJsDatabase | null = null;
+    try {
+      candidate = new SQL.Database(new Uint8Array(fs.readFileSync(candidatePath)));
+      const result = candidate.exec('PRAGMA integrity_check;');
+      const message = result[0]?.values?.[0]?.[0];
+      return String(message || '').toLowerCase() === 'ok';
+    } catch {
+      return false;
+    } finally {
+      try { candidate?.close(); } catch { /* ignore close failure during recovery */ }
+    }
+  };
+
+  const mainExists = fs.existsSync(filePath);
+  const previousExists = fs.existsSync(previousPath);
+  const mainValid = mainExists && isValidDatabase(filePath);
+  const previousValid = previousExists && isValidDatabase(previousPath);
+
+  if (mainValid) {
+    // The main database is sound; a leftover .previous file is only stale recovery data.
+    if (previousExists) fs.unlinkSync(previousPath);
+  } else if (previousValid) {
+    // Never discard the last known-good snapshot when the main file is corrupt.
+    if (mainExists) {
+      const corruptPath = `${filePath}.corrupt-${Date.now()}`;
+      fs.renameSync(filePath, corruptPath);
+      console.error(`Database integrity check failed; preserved damaged file at ${corruptPath}`);
+    }
+    fs.renameSync(previousPath, filePath);
+    console.error('Recovered the pharmacy database from its last known-good .previous snapshot.');
+  } else if (mainExists || previousExists) {
+    // Preserve both candidates and stop. Creating a fresh empty database here
+    // could make existing pharmacy records appear to have vanished.
+    throw new Error(
+      'The pharmacy database failed its integrity check and no valid recovery snapshot was found. Existing database files have been preserved; do not delete or reset them.'
+    );
+  } else if (fs.existsSync(tempPath)) {
+    // On a brand-new database, Windows may shut down after the first complete
+    // snapshot was flushed but before it could be renamed into place. If this
+    // is the only candidate, recover it only after a full integrity check.
+    if (!isValidDatabase(tempPath)) {
+      const damagedTempPath = `${filePath}.tmp-corrupt-${Date.now()}`;
+      fs.renameSync(tempPath, damagedTempPath);
+      throw new Error(
+        `The initial pharmacy database snapshot is damaged and was preserved at ${damagedTempPath}. Startup stopped to avoid silently creating an empty database.`
+      );
+    }
+    fs.renameSync(tempPath, filePath);
+    console.error('Recovered the initial pharmacy database from a complete temporary snapshot.');
+  }
+
+  // A .tmp snapshot beside an already valid main/previous database is stale
+  // and can be discarded after the committed database has been selected.
+  if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+}
+
+export function replaceDatabaseFile(tempPath: string, filePath: string): void {
+  try {
+    fs.renameSync(tempPath, filePath);
+    return;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!fs.existsSync(filePath) || !['EPERM', 'EEXIST', 'ENOTEMPTY'].includes(String(code))) {
+      throw error;
+    }
+  }
+
+  const previousPath = `${filePath}.previous`;
+  if (fs.existsSync(previousPath)) fs.unlinkSync(previousPath);
+  fs.renameSync(filePath, previousPath);
+
+  try {
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    // Restore the last known-good database if the new file could not be installed.
+    if (!fs.existsSync(filePath) && fs.existsSync(previousPath)) {
+      fs.renameSync(previousPath, filePath);
+    }
+    throw error;
+  }
+
+  if (fs.existsSync(previousPath)) fs.unlinkSync(previousPath);
+}
+
 class SqlJsDbAdapter implements DbLike {
   private raw: SqlJsDatabase;
   private filePath: string | null;
@@ -79,6 +178,7 @@ class SqlJsDbAdapter implements DbLike {
 
   constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
     this.filePath = filePath;
+    if (filePath) recoverDatabaseFile(filePath, SQL);
     if (initialBytes) {
       this.raw = new SQL.Database(initialBytes);
     } else if (filePath && fs.existsSync(filePath)) {
@@ -91,10 +191,26 @@ class SqlJsDbAdapter implements DbLike {
 
   persist(): void {
     if (this.closed || !this.filePath) return;
-    const bytes = Buffer.from(this.raw.export());
     const tmpPath = `${this.filePath}.tmp`;
-    fs.writeFileSync(tmpPath, bytes);
-    fs.renameSync(tmpPath, this.filePath);
+    try {
+      const bytes = Buffer.from(this.raw.export());
+      fs.writeFileSync(tmpPath, bytes);
+      // Flush the completed snapshot before replacing the last known-good DB.
+      // This reduces the chance that a power loss leaves a renamed but unwritten file.
+      const fd = fs.openSync(tmpPath, 'r+');
+      try {
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      replaceDatabaseFile(tmpPath, this.filePath);
+      lastSuccessfulPersistAt = new Date().toISOString();
+      lastPersistError = null;
+    } catch (error) {
+      lastPersistError = error instanceof Error ? error.message : String(error);
+      console.error(`SQLite snapshot persistence failed for ${this.filePath}: ${lastPersistError}`);
+      throw error;
+    }
   }
 
   exportBytes(): Buffer {
@@ -233,6 +349,33 @@ export function getActiveSqliteDriver(): 'node:sqlite' | 'sql.js' | null {
   return activeDriver;
 }
 
+/**
+ * Read-only service health details. This intentionally performs no test write:
+ * health polling must never create or modify pharmacy records.
+ */
+export function getDatabaseHealth(): {
+  ok: boolean;
+  driver: 'node:sqlite' | 'sql.js' | null;
+  databaseFileExists: boolean;
+  databaseFileSizeBytes: number;
+  lastSuccessfulPersistAt: string | null;
+  lastPersistError: string | null;
+} {
+  const db = getDb();
+  const probe = db.prepare('SELECT 1 AS ok').get() as { ok?: number } | undefined;
+  const exists = fs.existsSync(DB_PATH);
+  const size = exists ? fs.statSync(DB_PATH).size : 0;
+  const ok = Number(probe?.ok) === 1 && exists && size > 0 && !lastPersistError;
+  return {
+    ok,
+    driver: activeDriver,
+    databaseFileExists: exists,
+    databaseFileSizeBytes: size,
+    lastSuccessfulPersistAt,
+    lastPersistError,
+  };
+}
+
 export function resetDbInstanceForTesting(): void {
   if (dbInstance) {
     dbInstance.close();
@@ -341,6 +484,26 @@ export function createDatabaseBackup(
   ).run(backupName, filePath, stats.size, integrityStatus, triggerType, createdBy, new Date().toISOString());
 
   return { backupName, filePath, sizeBytes: stats.size, integrityStatus };
+}
+
+export function createDailyBackupIfNeeded(): { created: boolean; backupName?: string } {
+  const db = getDb();
+  const rows = db.prepare(
+    "SELECT key, value FROM application_settings WHERE key IN ('autoBackupDaily', 'backupDirectory', 'lastDailyBackupBusinessDate')"
+  ).all() as Array<{ key: string; value: string }>;
+  const settings = new Map(rows.map((row) => [row.key, row.value]));
+
+  if (settings.get('autoBackupDaily') === 'false') return { created: false };
+
+  const businessDate = getBusinessDate();
+  if (settings.get('lastDailyBackupBusinessDate') === businessDate) return { created: false };
+
+  const backup = createDatabaseBackup('AUTO_DAILY', 'system', settings.get('backupDirectory') || undefined);
+  db.prepare(
+    `INSERT INTO application_settings (key, value) VALUES ('lastDailyBackupBusinessDate', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(businessDate);
+  return { created: true, backupName: backup.backupName };
 }
 
 export function restoreDatabaseFromFile(sourcePath: string, restoredBy: string): void {
@@ -872,10 +1035,35 @@ const MIGRATIONS: Migration[] = [
       UPDATE medicines SET unit2_factor = strip_to_tablet, unit3_factor = box_to_strip;
       UPDATE medicines SET base_unit_name = CASE lower(dosage_form) WHEN 'syrup' THEN 'Bottle' WHEN 'injection' THEN 'Vial' WHEN 'drops' THEN 'Bottle' WHEN 'cream' THEN 'Tube' WHEN 'ointment' THEN 'Tube' WHEN 'gel' THEN 'Tube' WHEN 'sachet' THEN 'Sachet' ELSE 'Tablet' END;
     `,
+  },
+  {
+    version: 6,
+    name: 'correct_legacy_medicine_selling_units',
+    sql: `
+      UPDATE medicines
+      SET base_unit_name = CASE lower(dosage_form)
+        WHEN 'capsule' THEN 'Capsule'
+        WHEN 'cap' THEN 'Capsule'
+        WHEN 'syrup' THEN 'Bottle'
+        WHEN 'suspension' THEN 'Bottle'
+        WHEN 'lotion' THEN 'Bottle'
+        WHEN 'drops' THEN 'Bottle'
+        WHEN 'injection' THEN 'Vial'
+        WHEN 'cream' THEN 'Tube'
+        WHEN 'ointment' THEN 'Tube'
+        WHEN 'gel' THEN 'Tube'
+        WHEN 'sachet' THEN 'Sachet'
+        WHEN 'effervescent tablet' THEN 'Tablet'
+        ELSE base_unit_name
+      END;
+      UPDATE medicines
+      SET unit2_enabled = 0, unit2_name = '', unit3_enabled = 0, unit3_name = ''
+      WHERE lower(dosage_form) NOT IN ('tablet', 'capsule', 'cap', 'effervescent tablet');
+    `,
   }
 ];
 
-function runMigrations(db: DbLike): void {
+export function runMigrations(db: DbLike): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,

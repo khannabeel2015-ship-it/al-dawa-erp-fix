@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitPricePaisas } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitPricePaisas, getBusinessDateString } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
@@ -52,10 +52,11 @@ export function TransactionsModules({
   // New Purchase modal state
   const [showNewPurchase, setShowNewPurchase] = useState(false);
   const [editPurchase, setEditPurchase] = useState<Purchase | null>(null);
+  const [viewPurchase, setViewPurchase] = useState<Purchase | null>(null);
   const [editPurchaseCosts, setEditPurchaseCosts] = useState<Record<number, string>>({});
   const [purSupplierId, setPurSupplierId] = useState('');
   const [purSuppInv, setPurSuppInv] = useState('');
-  const [purDate, setPurDate] = useState(new Date().toISOString().slice(0, 10));
+  const [purDate, setPurDate] = useState(getBusinessDateString());
   const [purPayMethod, setPurPayMethod] = useState<'CASH' | 'BANK' | 'CREDIT'>('CASH');
   const [purPaidRupees, setPurPaidRupees] = useState('');
   const [pur236HRupees, setPur236HRupees] = useState('0');
@@ -436,9 +437,14 @@ export function TransactionsModules({
                       {formatPkr(p.outstandingPaisas)}
                     </td>
                     <td className="px-4 py-2.5 text-right">
-                      <button type="button" onClick={() => openEditPurchase(p)} className="px-2.5 py-1 text-[11px] font-semibold text-[#3978D5] border border-[#BFDBFE] rounded hover:bg-[#EFF6FF] cursor-pointer">
-                        Edit Prices
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button type="button" onClick={() => setViewPurchase(p)} className="px-2.5 py-1 text-[11px] font-semibold text-[#0F766E] border border-[#99F6E4] rounded hover:bg-[#F0FDFA] cursor-pointer">
+                          <Eye className="w-3 h-3 inline mr-1" />View
+                        </button>
+                        <button type="button" onClick={() => openEditPurchase(p)} className="px-2.5 py-1 text-[11px] font-semibold text-[#3978D5] border border-[#BFDBFE] rounded hover:bg-[#EFF6FF] cursor-pointer">
+                          Edit Prices
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1086,6 +1092,70 @@ export function TransactionsModules({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {viewPurchase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B4D]/45 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewPurchase(null); }}>
+          <section className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-5xl max-h-[90vh] flex flex-col">
+            <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#172B4D]">Purchase Bill Details</h3>
+                <p className="text-[11px] text-[#64748B] mt-0.5">{viewPurchase.purchaseNo} · {viewPurchase.supplierName} · {viewPurchase.purchaseDate}</p>
+              </div>
+              <button type="button" onClick={() => setViewPurchase(null)} className="px-3 py-1.5 text-xs border border-[#E2E8F0] rounded text-[#64748B] hover:bg-[#F8FAFC] cursor-pointer">Close</button>
+            </div>
+            <div className="p-5 overflow-auto space-y-4 text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="rounded border border-[#E2E8F0] p-3"><div className="text-[#64748B]">Supplier Invoice</div><div className="font-semibold text-[#172B4D] mt-1">{viewPurchase.supplierInvoiceNo || '-'}</div></div>
+                <div className="rounded border border-[#E2E8F0] p-3"><div className="text-[#64748B]">Bill Date</div><div className="font-semibold text-[#172B4D] mt-1">{viewPurchase.purchaseDate}</div></div>
+                <div className="rounded border border-[#E2E8F0] p-3"><div className="text-[#64748B]">Created By</div><div className="font-semibold text-[#172B4D] mt-1">{viewPurchase.createdBy || '-'}</div></div>
+                <div className="rounded border border-[#E2E8F0] p-3"><div className="text-[#64748B]">Payment Method</div><div className="font-semibold text-[#172B4D] mt-1">{viewPurchase.paymentMethod}</div></div>
+              </div>
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded">
+                <table className="w-full text-xs">
+                  <thead className="bg-[#F3F5F9] text-[#64748B]">
+                    <tr>
+                      <th className="text-left px-3 py-2.5">Medicine</th>
+                      <th className="text-left px-3 py-2.5">Batch</th>
+                      <th className="text-left px-3 py-2.5">Expiry</th>
+                      <th className="text-right px-3 py-2.5">Quantity</th>
+                      <th className="text-left px-3 py-2.5">Unit</th>
+                      <th className="text-right px-3 py-2.5">Rate</th>
+                      <th className="text-right px-3 py-2.5">Discount</th>
+                      <th className="text-right px-3 py-2.5">Tax</th>
+                      <th className="text-right px-3 py-2.5">Line Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {(viewPurchase.items || []).map((item) => (
+                      <tr key={item.id}>
+                        <td className="px-3 py-2.5 font-semibold text-[#172B4D]">{item.medicineName}</td>
+                        <td className="px-3 py-2.5 font-mono">{item.batchNumber || '-'}</td>
+                        <td className="px-3 py-2.5 font-mono">{item.expiryDate || '-'}</td>
+                        <td className="px-3 py-2.5 text-right font-mono">{item.qty}</td>
+                        <td className="px-3 py-2.5">{item.unit}</td>
+                        <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.unitCostPaisas)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.discountPaisas)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.taxPaisas)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold">{formatPkr(item.lineTotalPaisas)}</td>
+                      </tr>
+                    ))}
+                    {(!viewPurchase.items || viewPurchase.items.length === 0) && <tr><td colSpan={9} className="px-3 py-6 text-center text-[#64748B]">No item details are available for this bill.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+              <div className="ml-auto w-full max-w-xs space-y-2 border-t border-[#E2E8F0] pt-3">
+                <div className="flex justify-between"><span className="text-[#64748B]">Subtotal</span><strong>{formatPkr(viewPurchase.subtotalPaisas)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">Discount</span><strong>{formatPkr(viewPurchase.discountPaisas)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">Tax / 236H</span><strong>{formatPkr(viewPurchase.taxPaisas)}</strong></div>
+                <div className="flex justify-between text-sm border-t border-[#E2E8F0] pt-2"><span className="font-bold text-[#172B4D]">Grand Total</span><strong>{formatPkr(viewPurchase.totalPaisas)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">Paid</span><strong className="text-emerald-700">{formatPkr(viewPurchase.paidPaisas)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">Supplier Due</span><strong className="text-amber-700">{formatPkr(viewPurchase.outstandingPaisas)}</strong></div>
+              </div>
+              {viewPurchase.notes && <div className="rounded bg-[#F8FAFC] p-3 text-[#64748B]"><strong>Notes:</strong> {viewPurchase.notes}</div>}
+            </div>
+          </section>
         </div>
       )}
 

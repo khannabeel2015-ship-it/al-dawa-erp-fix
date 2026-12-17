@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Download, Printer, ShieldCheck, DatabaseBackup, RefreshCw } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, getBusinessDateString, addDaysToDateString } from '../lib/api';
 import type { AppSettings, AuditLog, BackupRecord, PermissionKey, Role, User } from '../types';
 
 interface AnalyticsAdminModulesProps {
@@ -45,18 +45,21 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   const [userTab, setUserTab] = useState<'USERS' | 'AUDIT'>('USERS');
 
   const [periodPreset, setPeriodPreset] = useState<'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'>('monthly');
-  const [fromDate, setFromDate] = useState(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
-  const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
+  const [fromDate, setFromDate] = useState(addDaysToDateString(getBusinessDateString(), -30));
+  const [toDate, setToDate] = useState(getBusinessDateString());
   const [report, setReport] = useState<ReportPayload | null>(null);
 
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [showDisabledUsers, setShowDisabledUsers] = useState(false);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [integrityResult, setIntegrityResult] = useState<{ sqliteIntegrity: string; foreignKeyViolations: number; checkedAt: string } | null>(null);
   const [pendingRestore, setPendingRestore] = useState<{ id: number; name: string } | null>(null);
 
   const [newUser, setNewUser] = useState({ username: '', fullName: '', password: '', roleId: '' });
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editUserForm, setEditUserForm] = useState({ fullName: '', roleId: '', newPassword: '' });
   const [newRoleName, setNewRoleName] = useState('');
   const [newRolePerms, setNewRolePerms] = useState<PermissionKey[]>(['pos', 'sales']);
 
@@ -93,13 +96,12 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
   const applyPeriodPreset = (p: 'daily' | 'weekly' | 'monthly' | 'yearly') => {
     setPeriodPreset(p);
-    const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const todayStr = getBusinessDateString();
     setToDate(todayStr);
     if (p === 'daily') {
       setFromDate(todayStr);
     } else if (p === 'weekly') {
-      setFromDate(new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10));
+      setFromDate(addDaysToDateString(todayStr, -6));
     } else if (p === 'monthly') {
       setFromDate(`${todayStr.slice(0, 7)}-01`);
     } else if (p === 'yearly') {
@@ -115,7 +117,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
         setReport(rep);
       } else if (mode === 'users') {
         const [u, r, a] = await Promise.all([
-          apiFetch<User[]>('/api/users'),
+          apiFetch<User[]>(`/api/users${showDisabledUsers ? '?includeInactive=true' : ''}`),
           apiFetch<Role[]>('/api/roles'),
           apiFetch<AuditLog[]>('/api/audit-logs'),
         ]);
@@ -134,7 +136,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
   useEffect(() => {
     void loadModeData();
-  }, [mode, fromDate, toDate]);
+  }, [mode, fromDate, toDate, showDisabledUsers]);
 
   const handleCreateUser = async (e: FormEvent) => {
     e.preventDefault();
@@ -160,26 +162,40 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
     await loadModeData();
   };
 
-  const handleEditUser = async (u: User) => {
-    const fullName = window.prompt('Edit full name:', u.fullName);
-    if (fullName === null) return;
-    if (!fullName.trim()) { setErr('Full name cannot be empty.'); return; }
-    const roleChoices = roles.map((r) => `${r.id} = ${r.name}`).join('\\n');
-    const roleText = window.prompt(`Enter role ID:\\n${roleChoices}`, String(u.roleId));
-    if (roleText === null) return;
-    const roleId = Number(roleText);
-    if (!roles.some((r) => r.id === roleId)) { setErr('Please enter a valid role ID.'); return; }
-    const newPassword = window.prompt('New password (leave blank to keep current password):', '');
-    if (newPassword === null) return;
-    if (newPassword && newPassword.length < 4) { setErr('Password must be at least 4 characters.'); return; }
+  const handleEditUser = (u: User) => {
+    setErr('');
+    setMsg('');
+    setEditingUser(u);
+    setEditUserForm({ fullName: u.fullName, roleId: String(u.roleId), newPassword: '' });
+  };
+
+  const handleSaveEditedUser = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    const roleId = Number(editUserForm.roleId);
+    if (!editUserForm.fullName.trim()) { setErr('Full name cannot be empty.'); return; }
+    if (!roles.some((r) => r.id === roleId)) { setErr('Please select a valid role.'); return; }
+    if (editUserForm.newPassword && editUserForm.newPassword.length < 4) {
+      setErr('Password must be at least 4 characters.');
+      return;
+    }
     try {
-      await apiFetch(`/api/users/${u.id}`, {
+      setErr('');
+      await apiFetch(`/api/users/${editingUser.id}`, {
         method: 'PUT',
-        body: JSON.stringify({ fullName: fullName.trim(), roleId, active: u.active, ...(newPassword ? { newPassword } : {}) }),
+        body: JSON.stringify({
+          fullName: editUserForm.fullName.trim(),
+          roleId,
+          active: editingUser.active,
+          ...(editUserForm.newPassword ? { newPassword: editUserForm.newPassword } : {}),
+        }),
       });
-      setMsg(`Updated user ${u.username}`);
+      setMsg(`Updated user ${editingUser.username}`);
+      setEditingUser(null);
       await loadModeData();
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) {
+      setErr((e as Error).message);
+    }
   };
 
   const handleDeleteUser = async (u: User) => {
@@ -215,6 +231,22 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
       await loadModeData();
     } catch (e2) {
       setErr((e2 as Error).message);
+    }
+  };
+
+  const handleDeleteRole = async (role: Role) => {
+    if (role.name.toLowerCase() === 'administrator') {
+      setErr('The Administrator role is protected.');
+      return;
+    }
+    if (!window.confirm(`Delete custom role "${role.name}"? This cannot be undone.`)) return;
+    try {
+      setErr('');
+      await apiFetch(`/api/roles/${role.id}`, { method: 'DELETE' });
+      setMsg(`Deleted role ${role.name}`);
+      await loadModeData();
+    } catch (e) {
+      setErr((e as Error).message);
     }
   };
 
@@ -622,9 +654,14 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                     <h2 className="text-sm font-bold text-[#172B4D]">Pharmacy Users &amp; Access Control</h2>
                     <p className="text-xs text-[#64748B]">Passwords stored with salted scrypt hashes</p>
                   </div>
-                  <button type="button" onClick={() => void handleResetTestData()} className="px-3 py-2 text-[11px] font-semibold text-white bg-[#B91C1C] rounded cursor-pointer whitespace-nowrap">
-                    Clear Test Data
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setShowDisabledUsers((v) => !v)} className="px-3 py-2 text-[11px] font-semibold border border-[#CBD5E1] text-[#334155] rounded cursor-pointer whitespace-nowrap">
+                      {showDisabledUsers ? 'Hide Disabled' : 'Show Disabled'}
+                    </button>
+                    <button type="button" onClick={() => void handleResetTestData()} className="px-3 py-2 text-[11px] font-semibold text-white bg-[#B91C1C] rounded cursor-pointer whitespace-nowrap">
+                      Clear Test Data
+                    </button>
+                  </div>
                 </div>
                 <table className="w-full text-xs">
                   <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
@@ -651,17 +688,17 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                           {u.active ? 'Active' : 'Disabled'}
                         </td>
                         <td className="px-4 py-2.5 text-right">
-                          <div className="inline-flex items-center gap-2">
-                            {u.username !== 'admin' && u.active && (
-                              <button type="button" onClick={() => void handleEditUser(u)} className="text-[#3978D5] hover:underline cursor-pointer">Edit</button>
+                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                            {u.active && (
+                              <button type="button" onClick={() => void handleEditUser(u)} className="inline-flex items-center px-2.5 py-1 rounded border border-[#3978D5] bg-[#EFF6FF] text-[#1D4ED8] font-semibold hover:bg-[#DBEAFE] cursor-pointer">Edit User</button>
                             )}
                             {u.username !== 'admin' && (
-                              <button type="button" onClick={() => void handleToggleUserActive(u)} className="text-[#64748B] hover:underline cursor-pointer">
+                              <button type="button" onClick={() => void handleToggleUserActive(u)} className="px-2 py-1 text-[#64748B] hover:underline cursor-pointer">
                                 {u.active ? 'Disable' : 'Enable'}
                               </button>
                             )}
                             {u.username !== 'admin' && u.active && (
-                              <button type="button" onClick={() => void handleDeleteUser(u)} className="text-[#DC2626] hover:underline cursor-pointer">Delete</button>
+                              <button type="button" onClick={() => void handleDeleteUser(u)} className="px-2 py-1 text-[#DC2626] hover:underline cursor-pointer">Delete</button>
                             )}
                           </div>
                         </td>
@@ -714,6 +751,28 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                   </button>
                 </form>
 
+                <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#E2E8F0]">
+                    <h3 className="text-sm font-bold text-[#172B4D]">Existing Roles</h3>
+                  </div>
+                  <div className="divide-y divide-[#E2E8F0]">
+                    {roles.map((role) => (
+                      <div key={role.id} className="px-4 py-3 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#172B4D]">{role.name}</div>
+                          <div className="text-[11px] text-[#64748B] mt-1">{role.permissions.length} permissions</div>
+                        </div>
+                        {role.name.toLowerCase() === 'administrator' ? (
+                          <span className="text-[10px] text-[#64748B] whitespace-nowrap">Protected</span>
+                        ) : (
+                          <button type="button" onClick={() => void handleDeleteRole(role)} className="px-2 py-1 text-[#DC2626] hover:underline cursor-pointer whitespace-nowrap">Delete Role</button>
+                        )}
+                      </div>
+                    ))}
+                    {roles.length === 0 && <div className="px-4 py-4 text-xs text-[#64748B]">No roles found.</div>}
+                  </div>
+                </div>
+
                 <form onSubmit={handleCreateRole} className="bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3 text-xs">
                   <h3 className="text-sm font-bold text-[#172B4D]">Create Custom Role</h3>
                   <input
@@ -743,6 +802,35 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                   </button>
                 </form>
               </div>
+            </div>
+          )}
+
+          {editingUser && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B4D]/50 p-4" role="dialog" aria-modal="true" aria-labelledby="edit-user-title">
+              <form onSubmit={handleSaveEditedUser} className="w-full max-w-md rounded-lg border border-[#E2E8F0] bg-white p-5 shadow-xl space-y-4 text-xs">
+                <div>
+                  <h3 id="edit-user-title" className="text-base font-bold text-[#172B4D]">Edit User Account</h3>
+                  <p className="mt-1 text-[#64748B]">Username: <span className="font-mono font-semibold">@{editingUser.username}</span></p>
+                </div>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#334155]">Full Name</span>
+                  <input required autoFocus value={editUserForm.fullName} onChange={(e) => setEditUserForm({ ...editUserForm, fullName: e.target.value })} className="w-full rounded border border-[#CBD5E1] px-3 py-2" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#334155]">Role{editingUser.username === 'admin' ? ' (protected)' : ''}</span>
+                  <select disabled={editingUser.username === 'admin'} value={editUserForm.roleId} onChange={(e) => setEditUserForm({ ...editUserForm, roleId: e.target.value })} className="w-full rounded border border-[#CBD5E1] bg-white px-3 py-2 disabled:bg-[#F1F5F9] disabled:text-[#64748B]">
+                    {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[#334155]">New Password <span className="font-normal text-[#64748B]">(leave blank to keep current)</span></span>
+                  <input type="password" minLength={4} value={editUserForm.newPassword} onChange={(e) => setEditUserForm({ ...editUserForm, newPassword: e.target.value })} placeholder="Enter new password (optional)" className="w-full rounded border border-[#CBD5E1] px-3 py-2" />
+                </label>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setEditingUser(null)} className="rounded border border-[#CBD5E1] px-4 py-2 text-[#475569] hover:bg-[#F8FAFC]">Cancel</button>
+                  <button type="submit" className="rounded bg-[#3978D5] px-4 py-2 font-semibold text-white hover:bg-[#2D63B5]">Save Changes</button>
+                </div>
+              </form>
             </div>
           )}
 

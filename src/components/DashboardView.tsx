@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Calendar, ArrowUpRight } from 'lucide-react';
-import { apiFetch, formatPkr } from '../lib/api';
+import { apiFetch, formatPkr, getBusinessDateString } from '../lib/api';
 import type { DashboardSummary, NavSectionId } from '../types';
 
 interface DashboardViewProps {
@@ -10,8 +10,8 @@ interface DashboardViewProps {
 
 export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps) {
   const [preset, setPreset] = useState<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('today');
-  const [customFrom, setCustomFrom] = useState(new Date().toISOString().slice(0, 10));
-  const [customTo, setCustomTo] = useState(new Date().toISOString().slice(0, 10));
+  const [customFrom, setCustomFrom] = useState(getBusinessDateString());
+  const [customTo, setCustomTo] = useState(getBusinessDateString());
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
 

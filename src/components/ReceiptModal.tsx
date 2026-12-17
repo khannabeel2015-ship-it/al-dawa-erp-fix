@@ -1,5 +1,5 @@
 import { Printer, X } from 'lucide-react';
-import { formatPkr } from '../lib/api';
+import { formatPkr, formatBusinessDateTime } from '../lib/api';
 import type { AppSettings, Sale } from '../types';
 
 interface ReceiptModalProps {
@@ -75,7 +75,7 @@ export function ReceiptModal({ sale, previousBalancePaisas, settings, onClose }:
               </div>
               <div className="flex justify-between">
                 <span>Date:</span>
-                <span>{new Date(sale.createdAt).toLocaleString('en-PK', { dateStyle: 'short', timeStyle: 'short' })}</span>
+                <span>{formatBusinessDateTime(sale.createdAt)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Customer:</span>

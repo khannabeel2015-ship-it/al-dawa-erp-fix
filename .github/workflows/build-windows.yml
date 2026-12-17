@@ -1,4 +1,4 @@
-name: Build Al-Dawa Medicos Windows package
+name: Legacy Browser-Based Windows Package (not the native desktop app)
 
 on:
   push:
@@ -13,10 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -34,7 +34,7 @@ jobs:
           cat > release/AL-Dawa-Medicos/README-Windows.txt <<'EOF'
           AL-DAWA MEDICOS - WINDOWS INSTALLATION
 
-          1. Extract this complete folder to a permanent location, for example C:\AL-Dawa-Medicos.
+          1. Extract this complete folder to a permanent location, for example C:\\AL-Dawa-Medicos.
           2. On Windows 7 SP1 64-bit, make sure the Microsoft Visual C++ 2013/2015-2019 runtime is installed if Node reports a missing DLL.
           3. Run install_windows.bat. If Node.js is not installed, choose the Windows 7 option to download Node.js 13.14.0 (internet required).
           4. Use the AL-DAWA MEDICOS desktop shortcut to launch the program.
@@ -54,9 +54,9 @@ jobs:
           zip -qr AL-Dawa-Medicos-Windows.zip AL-Dawa-Medicos
 
       - name: Upload Windows package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: AL-Dawa-Medicos-Windows
+          name: AL-Dawa-Medicos-Legacy-Browser-Package
           path: release/AL-Dawa-Medicos-Windows.zip
           if-no-files-found: error
           retention-days: 30
