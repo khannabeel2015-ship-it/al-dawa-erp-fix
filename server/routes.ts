@@ -417,8 +417,9 @@ export function createApiRouter(): express.Router {
 
     // Last 6 months performance series
     const monthlySeries: Array<{ month: string; salesPaisas: number; purchasesPaisas: number; expensesPaisas: number }> = [];
+    const [businessYear, businessMonth] = todayStr.split('-').map(Number);
     for (let m = 5; m >= 0; m--) {
-      const dt = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - m, 1));
+      const dt = new Date(Date.UTC(businessYear, businessMonth - 1 - m, 1));
       const ym = dt.toISOString().slice(0, 7);
       const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE substr(sale_date, 1, 7) = ?`).get(ym) as { v: number };
       const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE substr(purchase_date, 1, 7) = ?`).get(ym) as { v: number };
