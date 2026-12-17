@@ -36,6 +36,9 @@ let dbInstance: DbLike | null = null;
 let activeDriver: 'node:sqlite' | 'sql.js' | null = null;
 let cachedSqlJs: SqlJsStatic | null = null;
 
+let lastSuccessfulPersistAt: string | null = null;
+let lastPersistError: string | null = null;
+
 function getRuntimeRequire(): NodeRequire | null {
   if (typeof require === 'function') {
     return require;
@@ -139,10 +142,26 @@ class SqlJsDbAdapter implements DbLike {
 
   persist(): void {
     if (this.closed || !this.filePath) return;
-    const bytes = Buffer.from(this.raw.export());
     const tmpPath = `${this.filePath}.tmp`;
-    fs.writeFileSync(tmpPath, bytes);
-    replaceDatabaseFile(tmpPath, this.filePath);
+    try {
+      const bytes = Buffer.from(this.raw.export());
+      fs.writeFileSync(tmpPath, bytes);
+      // Flush the completed snapshot before replacing the last known-good DB.
+      // This reduces the chance that a power loss leaves a renamed but unwritten file.
+      const fd = fs.openSync(tmpPath, 'r+');
+      try {
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      replaceDatabaseFile(tmpPath, this.filePath);
+      lastSuccessfulPersistAt = new Date().toISOString();
+      lastPersistError = null;
+    } catch (error) {
+      lastPersistError = error instanceof Error ? error.message : String(error);
+      console.error(`SQLite snapshot persistence failed for ${this.filePath}: ${lastPersistError}`);
+      throw error;
+    }
   }
 
   exportBytes(): Buffer {
@@ -279,6 +298,33 @@ export async function initDb(): Promise<DbLike> {
 
 export function getActiveSqliteDriver(): 'node:sqlite' | 'sql.js' | null {
   return activeDriver;
+}
+
+/**
+ * Read-only service health details. This intentionally performs no test write:
+ * health polling must never create or modify pharmacy records.
+ */
+export function getDatabaseHealth(): {
+  ok: boolean;
+  driver: 'node:sqlite' | 'sql.js' | null;
+  databaseFileExists: boolean;
+  databaseFileSizeBytes: number;
+  lastSuccessfulPersistAt: string | null;
+  lastPersistError: string | null;
+} {
+  const db = getDb();
+  const probe = db.prepare('SELECT 1 AS ok').get() as { ok?: number } | undefined;
+  const exists = fs.existsSync(DB_PATH);
+  const size = exists ? fs.statSync(DB_PATH).size : 0;
+  const ok = Number(probe?.ok) === 1 && exists && size > 0 && !lastPersistError;
+  return {
+    ok,
+    driver: activeDriver,
+    databaseFileExists: exists,
+    databaseFileSizeBytes: size,
+    lastSuccessfulPersistAt,
+    lastPersistError,
+  };
 }
 
 export function resetDbInstanceForTesting(): void {
