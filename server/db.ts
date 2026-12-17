@@ -79,7 +79,7 @@ function sanitizeParams(params: unknown[]): Array<string | number | Uint8Array |
  * existing file. Keep a recoverable previous copy while swapping the database.
  * This also recovers safely if Windows shuts down between the two renames.
  */
-export export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
+export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
   const previousPath = `${filePath}.previous`;
   const tempPath = `${filePath}.tmp`;
 
