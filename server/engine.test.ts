@@ -15,6 +15,7 @@ import {
   runInTransaction,
 } from './db.ts';
 import { seedIfEmpty } from './seed.ts';
+import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
 
 function verifyCleanFirstRun(): void {
   const db = getDb();
@@ -206,4 +207,18 @@ test('Unrecoverable database files are preserved and startup fails safely', asyn
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('Karachi business date uses Pakistan time, including UTC day boundaries', () => {
+  assert.equal(getBusinessDate(new Date('2026-12-16T18:59:59.999Z')), '2026-12-16');
+  assert.equal(getBusinessDate(new Date('2026-12-16T19:00:00.000Z')), '2026-12-17');
+  assert.equal(getBusinessDate(new Date('2026-12-17T18:59:59.999Z')), '2026-12-17');
+  assert.equal(getBusinessDate(new Date('2026-12-17T19:00:00.000Z')), '2026-12-18');
+});
+
+test('Business date arithmetic handles month and year boundaries', () => {
+  assert.equal(shiftBusinessDate('2026-12-01', -1), '2026-11-30');
+  assert.equal(shiftBusinessDate('2026-12-31', 1), '2027-01-01');
+  assert.equal(shiftBusinessDate('2024-03-01', -1), '2024-02-29');
 });
