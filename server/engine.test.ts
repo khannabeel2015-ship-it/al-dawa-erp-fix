@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import initSqlJs from 'sql.js';
-import { recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
+import { createDailyBackupIfNeeded, recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
 import {
   DB_PATH,
   getActiveSqliteDriver,
@@ -295,5 +295,37 @@ test('Legacy medicine migration makes liquids and creams single-unit and preserv
   } finally {
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
+  }
+});
+
+
+test('Automatic daily backup is created once per Pakistan business day', async () => {
+  process.env.ALDAWA_SQLITE_DRIVER = 'sqljs';
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-daily-backup-'));
+  try {
+    await initDb();
+    const db = getDb();
+    db.prepare("INSERT OR REPLACE INTO application_settings (key, value) VALUES ('autoBackupDaily', 'true')").run();
+    db.prepare("INSERT OR REPLACE INTO application_settings (key, value) VALUES ('backupDirectory', ?)").run(backupDir);
+    db.prepare("DELETE FROM application_settings WHERE key = 'lastDailyBackupBusinessDate'").run();
+
+    const first = createDailyBackupIfNeeded();
+    assert.equal(first.created, true);
+    assert.ok(first.backupName);
+    assert.equal(fs.readdirSync(backupDir).length, 1);
+
+    const second = createDailyBackupIfNeeded();
+    assert.equal(second.created, false);
+    assert.equal(fs.readdirSync(backupDir).length, 1);
+
+    db.prepare("UPDATE application_settings SET value = 'false' WHERE key = 'autoBackupDaily'").run();
+    db.prepare("DELETE FROM application_settings WHERE key = 'lastDailyBackupBusinessDate'").run();
+    const disabled = createDailyBackupIfNeeded();
+    assert.equal(disabled.created, false);
+    assert.equal(fs.readdirSync(backupDir).length, 1);
+  } finally {
+    resetDbInstanceForTesting();
+    delete process.env.ALDAWA_SQLITE_DRIVER;
+    fs.rmSync(backupDir, { recursive: true, force: true });
   }
 });
