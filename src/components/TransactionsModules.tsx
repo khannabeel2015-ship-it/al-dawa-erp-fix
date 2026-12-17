@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitPricePaisas } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitPricePaisas, getBusinessDateString } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
@@ -56,7 +56,7 @@ export function TransactionsModules({
   const [editPurchaseCosts, setEditPurchaseCosts] = useState<Record<number, string>>({});
   const [purSupplierId, setPurSupplierId] = useState('');
   const [purSuppInv, setPurSuppInv] = useState('');
-  const [purDate, setPurDate] = useState(new Date().toISOString().slice(0, 10));
+  const [purDate, setPurDate] = useState(getBusinessDateString());
   const [purPayMethod, setPurPayMethod] = useState<'CASH' | 'BANK' | 'CREDIT'>('CASH');
   const [purPaidRupees, setPurPaidRupees] = useState('');
   const [pur236HRupees, setPur236HRupees] = useState('0');
