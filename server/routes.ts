@@ -10,6 +10,7 @@ import {
   writeAuditLog,
 } from './db.ts';
 import type { AppSettings, PaymentMethod, PermissionKey, SellingUnit } from '../src/types.ts';
+import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
 
 interface AuthedUser {
   id: number;
@@ -123,14 +124,6 @@ function genSeqRef(prefix: string): string {
   const ts = Date.now().toString(36).toUpperCase();
   const rnd = Math.floor(100 + Math.random() * 900);
   return `${prefix}-${ts}-${rnd}`;
-}
-
-function getBusinessDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
 }
 
 function mapDailySession(row: Record<string, unknown> | undefined) {
@@ -274,17 +267,16 @@ export function createApiRouter(): express.Router {
     const db = getDb();
     const settings = getSettingsMap();
     const preset = String(req.query.preset || 'today');
-    const today = new Date();
-    const todayStr = today.toISOString().slice(0, 10);
+    const todayStr = getBusinessDate();
 
     let fromDate = todayStr;
     let toDate = todayStr;
     if (preset === 'yesterday') {
-      const y = new Date(today.getTime() - 86400000).toISOString().slice(0, 10);
+      const y = shiftBusinessDate(todayStr, -1);
       fromDate = y;
       toDate = y;
     } else if (preset === 'week') {
-      fromDate = new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+      fromDate = shiftBusinessDate(todayStr, -6);
     } else if (preset === 'month') {
       fromDate = `${todayStr.slice(0, 7)}-01`;
     } else if (preset === 'custom' && req.query.from && req.query.to) {
@@ -376,7 +368,7 @@ export function createApiRouter(): express.Router {
       }
     }
 
-    const alertHorizon = new Date(today.getTime() + settings.expiryAlertDays * 86400000).toISOString().slice(0, 10);
+    const alertHorizon = shiftBusinessDate(todayStr, Math.max(0, Math.trunc(settings.expiryAlertDays || 0)));
     const expiryCounts = db
       .prepare(
         `SELECT
@@ -409,7 +401,7 @@ export function createApiRouter(): express.Router {
     // 7-day sales chart series
     const salesSeries: Array<{ label: string; salesPaisas: number; profitPaisas: number }> = [];
     for (let i = 6; i >= 0; i--) {
-      const d = new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10);
+      const d = shiftBusinessDate(todayStr, -i);
       const dayRow = db
         .prepare(
           `SELECT COALESCE(SUM(grand_total_paisas), 0) as s, COALESCE(SUM(total_cogs_paisas), 0) as c
@@ -522,7 +514,7 @@ export function createApiRouter(): express.Router {
   router.get('/medicines', (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const q = String(req.query.q || '').trim();
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getBusinessDate();
 
     let where = '1=1';
     const params: string[] = [];
@@ -1251,7 +1243,7 @@ export function createApiRouter(): express.Router {
 
     try {
       const createdSale = runInTransaction((tx) => {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getBusinessDate();
         const nowIso = new Date().toISOString();
 
         const customer = tx.prepare('SELECT * FROM customers WHERE id = ?').get(body.customerId) as
@@ -1622,7 +1614,7 @@ export function createApiRouter(): express.Router {
           | undefined;
         if (!sale) throw new Error('Original sale invoice not found.');
 
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getBusinessDate();
         const nowIso = new Date().toISOString();
         const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM sales_returns').get() as { m: number }).m || 0) + 1;
         const retNo = `SRET-${todayStr.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
@@ -1861,7 +1853,7 @@ export function createApiRouter(): express.Router {
 
     try {
       const purchaseNo = runInTransaction((tx) => {
-        const purchaseDate = body.purchaseDate || new Date().toISOString().slice(0, 10);
+        const purchaseDate = body.purchaseDate || getBusinessDate();
         const nowIso = new Date().toISOString();
         const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM purchases').get() as { m: number }).m || 0) + 1;
         const pNo = `PUR-${purchaseDate.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
@@ -2174,7 +2166,7 @@ export function createApiRouter(): express.Router {
           throw new Error(`Cannot return ${qtyBase} base units; batch ${batch.batch_number} only has ${batch.qty_base}.`);
         }
 
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getBusinessDate();
         const nowIso = new Date().toISOString();
         const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM purchase_returns').get() as { m: number }).m || 0) + 1;
         const rNo = `PRET-${todayStr.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
@@ -2357,7 +2349,7 @@ export function createApiRouter(): express.Router {
         | undefined;
       if (!cust || cust.is_walk_in === 1) throw new Error('Select a named customer account for payment collection.');
 
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getBusinessDate();
       const nowIso = new Date().toISOString();
       const ref = genSeqRef('CPAY');
       const method = paymentMethod || 'CASH';
@@ -2522,7 +2514,7 @@ export function createApiRouter(): express.Router {
       const supp = tx.prepare('SELECT id, name FROM suppliers WHERE id = ?').get(supplierId) as { id: number; name: string } | undefined;
       if (!supp) throw new Error('Supplier not found.');
 
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getBusinessDate();
       const nowIso = new Date().toISOString();
       const ref = genSeqRef('SPAY');
       const method = paymentMethod || 'CASH';
@@ -2593,7 +2585,7 @@ export function createApiRouter(): express.Router {
     }
 
     const expRef = runInTransaction((tx) => {
-      const eDate = String(expenseDate || new Date().toISOString().slice(0, 10));
+      const eDate = String(expenseDate || getBusinessDate());
       const nowIso = new Date().toISOString();
       const ref = genSeqRef('EXP');
       const method = String(paymentMethod || 'CASH');
@@ -2630,7 +2622,7 @@ export function createApiRouter(): express.Router {
         | undefined;
       if (!oldExp) throw new Error('Expense record not found.');
 
-      const eDate = String(expenseDate || new Date().toISOString().slice(0, 10));
+      const eDate = String(expenseDate || getBusinessDate());
       const method = String(paymentMethod || 'CASH');
       const cat = String(category || 'Miscellaneous');
 
