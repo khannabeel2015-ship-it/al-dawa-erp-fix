@@ -1,4 +1,4 @@
-name: Build Al-Dawa Medicos Windows package
+name: Legacy Browser-Based Windows Package (not the native desktop app)
 
 on:
   push:
@@ -56,7 +56,7 @@ jobs:
       - name: Upload Windows package
         uses: actions/upload-artifact@v6
         with:
-          name: AL-Dawa-Medicos-Windows
+          name: AL-Dawa-Medicos-Legacy-Browser-Package
           path: release/AL-Dawa-Medicos-Windows.zip
           if-no-files-found: error
           retention-days: 30
