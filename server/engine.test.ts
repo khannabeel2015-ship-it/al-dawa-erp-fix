@@ -222,3 +222,46 @@ test('Business date arithmetic handles month and year boundaries', () => {
   assert.equal(shiftBusinessDate('2026-12-31', 1), '2027-01-01');
   assert.equal(shiftBusinessDate('2024-03-01', -1), '2024-02-29');
 });
+
+
+test('A valid first database snapshot is recovered when only the temporary file exists', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-first-snapshot-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  const db = new SQL.Database();
+  db.run('CREATE TABLE first_run (value TEXT)');
+  db.run("INSERT INTO first_run VALUES ('first-snapshot-data')");
+  const bytes = Buffer.from(db.export());
+  db.close();
+
+  try {
+    fs.writeFileSync(temp, bytes);
+    recoverDatabaseFile(database, SQL);
+    const recovered = new SQL.Database(new Uint8Array(fs.readFileSync(database)));
+    try {
+      const rows = recovered.exec('SELECT value FROM first_run');
+      assert.equal(rows[0].values[0][0], 'first-snapshot-data');
+    } finally {
+      recovered.close();
+    }
+    assert.equal(fs.existsSync(temp), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('A damaged first temporary snapshot is preserved and startup stops safely', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-first-corrupt-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  try {
+    fs.writeFileSync(temp, 'damaged-first-snapshot');
+    assert.throws(() => recoverDatabaseFile(database, SQL), /initial pharmacy database snapshot is damaged/);
+    assert.equal(fs.existsSync(database), false);
+    assert.equal(fs.readdirSync(dir).some((name) => name.startsWith('al_dawa_medicos.db.tmp-corrupt-')), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
