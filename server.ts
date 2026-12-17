@@ -1,7 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { getDatabaseHealth, initDb } from './server/db.ts';
+import { createDailyBackupIfNeeded, getDatabaseHealth, initDb } from './server/db.ts';
 import { seedIfEmpty } from './server/seed.ts';
 import { createApiRouter } from './server/routes.ts';
 
@@ -62,6 +62,18 @@ async function startServer() {
   // Initialize SQLite database (native node:sqlite on Node 22+, sql.js fallback on Windows 7).
   await initDb();
   seedIfEmpty();
+
+  const checkDailyBackup = () => {
+    try {
+      const result = createDailyBackupIfNeeded();
+      if (result.created) console.log(`Automatic daily database backup created: ${result.backupName}`);
+    } catch (error) {
+      console.error('Automatic daily database backup failed:', error);
+    }
+  };
+  checkDailyBackup();
+  const dailyBackupTimer = setInterval(checkDailyBackup, 60 * 1000);
+  dailyBackupTimer.unref();
 
   const app = express();
   app.use(express.json({ limit: '10mb' }));
