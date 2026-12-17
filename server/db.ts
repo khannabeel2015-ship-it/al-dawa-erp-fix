@@ -121,9 +121,23 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
     throw new Error(
       'The pharmacy database failed its integrity check and no valid recovery snapshot was found. Existing database files have been preserved; do not delete or reset them.'
     );
+  } else if (fs.existsSync(tempPath)) {
+    // On a brand-new database, Windows may shut down after the first complete
+    // snapshot was flushed but before it could be renamed into place. If this
+    // is the only candidate, recover it only after a full integrity check.
+    if (!isValidDatabase(tempPath)) {
+      const damagedTempPath = `${filePath}.tmp-corrupt-${Date.now()}`;
+      fs.renameSync(tempPath, damagedTempPath);
+      throw new Error(
+        `The initial pharmacy database snapshot is damaged and was preserved at ${damagedTempPath}. Startup stopped to avoid silently creating an empty database.`
+      );
+    }
+    fs.renameSync(tempPath, filePath);
+    console.error('Recovered the initial pharmacy database from a complete temporary snapshot.');
   }
 
-  // A .tmp snapshot is not committed until the atomic replacement step completes.
+  // A .tmp snapshot beside an already valid main/previous database is stale
+  // and can be discarded after the committed database has been selected.
   if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
 }
 
