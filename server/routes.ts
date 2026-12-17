@@ -587,11 +587,13 @@ export function createApiRouter(): express.Router {
     const barcode = String(body.barcode || '').trim();
     const boxToStrip = Math.max(1, Number(body.unit3Factor || body.boxToStrip || 1));
     const stripToTablet = Math.max(1, Number(body.unit2Factor || body.stripToTablet || 1));
+    const dosageForm = String(body.dosageForm || 'Tablet').trim();
+    const isTabletOrCapsule = /^(tablet|capsule|cap|effervescent tablet)$/i.test(dosageForm);
     const baseUnitName = String(body.baseUnitName || 'Tablet').trim();
-    const unit2Enabled = body.unit2Enabled === false ? 0 : 1;
-    const unit2Name = String(body.unit2Name || 'Strip').trim();
-    const unit3Enabled = body.unit3Enabled === false ? 0 : 1;
-    const unit3Name = String(body.unit3Name || 'Box').trim();
+    const unit2Enabled = isTabletOrCapsule && body.unit2Enabled !== false ? 1 : 0;
+    const unit2Name = unit2Enabled ? String(body.unit2Name || 'Strip').trim() : '';
+    const unit3Enabled = unit2Enabled && body.unit3Enabled !== false ? 1 : 0;
+    const unit3Name = unit3Enabled ? String(body.unit3Name || 'Box').trim() : '';
 
     if (!name || !barcode) {
       res.status(400).json({ error: 'Medicine name and barcode are required.' });
@@ -620,7 +622,7 @@ export function createApiRouter(): express.Router {
             name,
             String(body.genericName || '').trim(),
             String(body.strength || '').trim(),
-            String(body.dosageForm || 'Tablet').trim(),
+            dosageForm,
             String(body.brand || '').trim(),
             body.manufacturerId ? Number(body.manufacturerId) : null,
             body.categoryId ? Number(body.categoryId) : null,
@@ -692,11 +694,13 @@ export function createApiRouter(): express.Router {
     const barcode = String(body.barcode || '').trim();
     const boxToStrip = Math.max(1, Number(body.unit3Factor || body.boxToStrip || 1));
     const stripToTablet = Math.max(1, Number(body.unit2Factor || body.stripToTablet || 1));
+    const dosageForm = String(body.dosageForm || 'Tablet').trim();
+    const isTabletOrCapsule = /^(tablet|capsule|cap|effervescent tablet)$/i.test(dosageForm);
     const baseUnitName = String(body.baseUnitName || 'Tablet').trim();
-    const unit2Enabled = body.unit2Enabled === false ? 0 : 1;
-    const unit2Name = String(body.unit2Name || 'Strip').trim();
-    const unit3Enabled = body.unit3Enabled === false ? 0 : 1;
-    const unit3Name = String(body.unit3Name || 'Box').trim();
+    const unit2Enabled = isTabletOrCapsule && body.unit2Enabled !== false ? 1 : 0;
+    const unit2Name = unit2Enabled ? String(body.unit2Name || 'Strip').trim() : '';
+    const unit3Enabled = unit2Enabled && body.unit3Enabled !== false ? 1 : 0;
+    const unit3Name = unit3Enabled ? String(body.unit3Name || 'Box').trim() : '';
 
     if (!name || !barcode) {
       res.status(400).json({ error: 'Medicine name and barcode are required.' });
@@ -724,7 +728,7 @@ export function createApiRouter(): express.Router {
           name,
           String(body.genericName || '').trim(),
           String(body.strength || '').trim(),
-          String(body.dosageForm || 'Tablet').trim(),
+          dosageForm,
           String(body.brand || '').trim(),
           body.manufacturerId ? Number(body.manufacturerId) : null,
           body.categoryId ? Number(body.categoryId) : null,
