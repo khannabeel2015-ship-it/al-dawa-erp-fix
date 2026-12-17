@@ -1054,7 +1054,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                         {h.holdRef} · {h.customerName}
                       </div>
                       <div className="text-[11px] text-[#64748B]">
-                        {h.items.length} items · {new Date(h.createdAt).toLocaleTimeString()}
+                        {h.items.length} items · {formatBusinessDateTime(h.createdAt)}
                       </div>
                     </div>
                     <button
