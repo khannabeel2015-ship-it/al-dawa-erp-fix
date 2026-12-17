@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Download, Plus, Edit2, Search } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr, toPaisas } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, toPaisas, getBusinessDateString } from '../lib/api';
 import type { CashbookEntry, Customer, Expense, LedgerTransaction, Supplier } from '../types';
 
 interface AccountsModulesProps {
@@ -53,7 +53,7 @@ export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
     title: '',
     amount: '',
     paymentMethod: 'CASH',
-    expenseDate: new Date().toISOString().slice(0, 10),
+    expenseDate: getBusinessDateString(),
     notes: '',
   });
 
@@ -260,7 +260,7 @@ export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
         title: '',
         amount: '',
         paymentMethod: 'CASH',
-        expenseDate: new Date().toISOString().slice(0, 10),
+        expenseDate: getBusinessDateString(),
         notes: '',
       });
       await loadAll();
