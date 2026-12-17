@@ -1042,7 +1042,7 @@ const MIGRATIONS: Migration[] = [
   }
 ];
 
-function runMigrations(db: DbLike): void {
+export function runMigrations(db: DbLike): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
