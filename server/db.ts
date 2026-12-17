@@ -79,17 +79,51 @@ function sanitizeParams(params: unknown[]): Array<string | number | Uint8Array |
  * existing file. Keep a recoverable previous copy while swapping the database.
  * This also recovers safely if Windows shuts down between the two renames.
  */
-export function recoverDatabaseFile(filePath: string): void {
+export export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
   const previousPath = `${filePath}.previous`;
   const tempPath = `${filePath}.tmp`;
 
-  if (!fs.existsSync(filePath) && fs.existsSync(previousPath)) {
+  const isValidDatabase = (candidatePath: string): boolean => {
+    if (!fs.existsSync(candidatePath)) return false;
+    let candidate: SqlJsDatabase | null = null;
+    try {
+      candidate = new SQL.Database(new Uint8Array(fs.readFileSync(candidatePath)));
+      const result = candidate.exec('PRAGMA integrity_check;');
+      const message = result[0]?.values?.[0]?.[0];
+      return String(message || '').toLowerCase() === 'ok';
+    } catch {
+      return false;
+    } finally {
+      try { candidate?.close(); } catch { /* ignore close failure during recovery */ }
+    }
+  };
+
+  const mainExists = fs.existsSync(filePath);
+  const previousExists = fs.existsSync(previousPath);
+  const mainValid = mainExists && isValidDatabase(filePath);
+  const previousValid = previousExists && isValidDatabase(previousPath);
+
+  if (mainValid) {
+    // The main database is sound; a leftover .previous file is only stale recovery data.
+    if (previousExists) fs.unlinkSync(previousPath);
+  } else if (previousValid) {
+    // Never discard the last known-good snapshot when the main file is corrupt.
+    if (mainExists) {
+      const corruptPath = `${filePath}.corrupt-${Date.now()}`;
+      fs.renameSync(filePath, corruptPath);
+      console.error(`Database integrity check failed; preserved damaged file at ${corruptPath}`);
+    }
     fs.renameSync(previousPath, filePath);
-  } else if (fs.existsSync(filePath) && fs.existsSync(previousPath)) {
-    fs.unlinkSync(previousPath);
+    console.error('Recovered the pharmacy database from its last known-good .previous snapshot.');
+  } else if (mainExists || previousExists) {
+    // Preserve both candidates and stop. Creating a fresh empty database here
+    // could make existing pharmacy records appear to have vanished.
+    throw new Error(
+      'The pharmacy database failed its integrity check and no valid recovery snapshot was found. Existing database files have been preserved; do not delete or reset them.'
+    );
   }
 
-  // A temp file is never considered committed unless it was renamed into place.
+  // A .tmp snapshot is not committed until the atomic replacement step completes.
   if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
 }
 
@@ -129,7 +163,7 @@ class SqlJsDbAdapter implements DbLike {
 
   constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
     this.filePath = filePath;
-    if (filePath) recoverDatabaseFile(filePath);
+    if (filePath) recoverDatabaseFile(filePath, SQL);
     if (initialBytes) {
       this.raw = new SQL.Database(initialBytes);
     } else if (filePath && fs.existsSync(filePath)) {
