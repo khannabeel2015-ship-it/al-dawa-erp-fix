@@ -13,6 +13,7 @@ import {
   initDb,
   resetDbInstanceForTesting,
   runInTransaction,
+  runMigrations,
 } from './db.ts';
 import { seedIfEmpty } from './seed.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
@@ -263,5 +264,36 @@ test('A damaged first temporary snapshot is preserved and startup stops safely',
     assert.equal(fs.readdirSync(dir).some((name) => name.startsWith('al_dawa_medicos.db.tmp-corrupt-')), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('Legacy medicine migration makes liquids and creams single-unit and preserves capsule packs', async () => {
+  process.env.ALDAWA_SQLITE_DRIVER = 'sqljs';
+  try {
+    await initDb();
+    const db = getDb();
+    const now = new Date().toISOString();
+    db.prepare(`INSERT INTO medicines
+      (name, dosage_form, barcode, created_at, base_unit_name, unit2_enabled, unit2_name, unit3_enabled, unit3_name)
+      VALUES (?, ?, ?, ?, 'Tablet', 1, 'Strip', 1, 'Box')`).run('Legacy syrup', 'Syrup', 'TEST-SYRUP-UNIT', now);
+    db.prepare(`INSERT INTO medicines
+      (name, dosage_form, barcode, created_at, base_unit_name, unit2_enabled, unit2_name, unit3_enabled, unit3_name)
+      VALUES (?, ?, ?, ?, 'Tablet', 1, 'Strip', 1, 'Box')`).run('Legacy capsule', 'Capsule', 'TEST-CAPSULE-UNIT', now);
+    db.prepare('DELETE FROM schema_migrations WHERE version = 6').run();
+    runMigrations(db);
+
+    const syrup = db.prepare('SELECT base_unit_name, unit2_enabled, unit3_enabled FROM medicines WHERE barcode = ?').get('TEST-SYRUP-UNIT') as { base_unit_name: string; unit2_enabled: number; unit3_enabled: number };
+    assert.equal(syrup.base_unit_name, 'Bottle');
+    assert.equal(syrup.unit2_enabled, 0);
+    assert.equal(syrup.unit3_enabled, 0);
+
+    const capsule = db.prepare('SELECT base_unit_name, unit2_enabled, unit3_enabled FROM medicines WHERE barcode = ?').get('TEST-CAPSULE-UNIT') as { base_unit_name: string; unit2_enabled: number; unit3_enabled: number };
+    assert.equal(capsule.base_unit_name, 'Capsule');
+    assert.equal(capsule.unit2_enabled, 1);
+    assert.equal(capsule.unit3_enabled, 1);
+  } finally {
+    resetDbInstanceForTesting();
+    delete process.env.ALDAWA_SQLITE_DRIVER;
   }
 });
