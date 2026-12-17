@@ -807,8 +807,26 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        const baseUnitName = String(r.baseUnitName || r.unit1_name || r.unit_name || 'Tablet').trim() || 'Tablet';
-        const isTabletOrCapsule = /^(tablet|capsule|cap)$/i.test(baseUnitName);
+        const dosageFormInput = String(r.dosageForm || r.dosage_form || '').trim();
+        const unitDefaults: Record<string, string> = {
+          capsule: 'Capsule',
+          cap: 'Capsule',
+          syrup: 'Bottle',
+          suspension: 'Bottle',
+          lotion: 'Bottle',
+          drops: 'Bottle',
+          injection: 'Vial',
+          cream: 'Tube',
+          ointment: 'Tube',
+          gel: 'Tube',
+          sachet: 'Sachet',
+          tablet: 'Tablet',
+          'effervescent tablet': 'Tablet',
+        };
+        const defaultBaseUnit = unitDefaults[dosageFormInput.toLowerCase()] || (dosageFormInput || 'Tablet');
+        const baseUnitName = String(r.baseUnitName || r.unit1_name || r.unit_name || defaultBaseUnit).trim() || defaultBaseUnit;
+        const dosageForm = dosageFormInput || baseUnitName;
+        const isTabletOrCapsule = /^(tablet|capsule|cap|effervescent tablet)$/i.test(dosageForm);
         const unit2Enabled = isTabletOrCapsule ? 1 : 0;
         const unit3Enabled = isTabletOrCapsule ? 1 : 0;
         const stripToTablet = isTabletOrCapsule
@@ -858,7 +876,6 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        const dosageForm = String(r.dosageForm || r.dosage_form || baseUnitName).trim() || baseUnitName;
         const unit2Name = unit2Enabled ? String(r.unit2Name || r.unit2_name || 'Strip').trim() || 'Strip' : '';
         const unit3Name = unit3Enabled ? String(r.unit3Name || r.unit3_name || 'Box').trim() || 'Box' : '';
         tx.prepare(
