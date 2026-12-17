@@ -81,9 +81,9 @@ function startLocalService() {
     ALDAWA_SQLITE_DRIVER: 'sqljs'
   });
 
-  // Node 12.22.12 is the Windows 7-compatible runtime bundled by build-win7.mjs.
-  // It includes the libuv timer fixes; spawning it directly avoids START/CMD
-  // quoting, wrapper-exit, and child-process supervision races on Windows.
+  // Node 12.22.12 is the final official Node release line with Windows 7 support.
+  // This runtime choice does not guarantee that every PC's timer-counter issue is fixed.
+  // Direct spawning avoids START/CMD quoting and child-process supervision races.
   const logFd = fs.openSync(LOG_FILE, 'a');
   let child;
   try {
