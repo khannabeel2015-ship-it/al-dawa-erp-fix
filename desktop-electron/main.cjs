@@ -69,7 +69,7 @@ function startLocalService() {
     throw new Error('The bundled Windows 7 runtime or local server is missing. Please reinstall the complete application package.');
   }
   log(`App root: ${APP_ROOT}`);
-  log('Launching Node on logical CPU 0 (Windows affinity mask 1) to avoid cross-core timer-counter jumps.');
+  log('Launching the bundled Node 12.22.12 service directly (no cmd.exe wrapper).');
   const dataDir = path.join(app.getPath('userData'), 'data');
   const backupDir = path.join(app.getPath('userData'), 'backups');
   const env = Object.assign({}, process.env, {
@@ -81,18 +81,21 @@ function startLocalService() {
     ALDAWA_SQLITE_DRIVER: 'sqljs'
   });
 
-  // START /AFFINITY applies the CPU mask before Node executes any JavaScript.
-  // /WAIT keeps this wrapper alive so Electron can supervise the actual server.
-  const commandLine = `start "" /b /wait /affinity 1 "${nodeExe}" "${serverFile}"`;
-  const commandProcessor = process.env.ComSpec || 'cmd.exe';
+  // Node 12.22.12 is the Windows 7-compatible runtime bundled by build-win7.mjs.
+  // It includes the libuv timer fixes; spawning it directly avoids START/CMD
+  // quoting, wrapper-exit, and child-process supervision races on Windows.
   const logFd = fs.openSync(LOG_FILE, 'a');
-  const child = spawn(commandProcessor, ['/d', '/s', '/c', commandLine], {
-    cwd: runtimeDir,
-    env,
-    windowsHide: true,
-    stdio: ['ignore', logFd, logFd]
-  });
-  fs.closeSync(logFd);
+  let child;
+  try {
+    child = spawn(nodeExe, [serverFile], {
+      cwd: runtimeDir,
+      env,
+      windowsHide: true,
+      stdio: ['ignore', logFd, logFd]
+    });
+  } finally {
+    fs.closeSync(logFd);
+  }
   serverProcess = child;
   child.on('error', (error) => {
     log(`Server process spawn error: ${error.stack || error.message}`);
