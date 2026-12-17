@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Download, Plus, Search, Upload, Edit2, Trash2, ChevronDown } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr, formatMedicineStock, getEnabledUnits, getUnitLabel, toPaisas } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, formatMedicineStock, getEnabledUnits, getUnitLabel, toPaisas, getBusinessDateString, addDaysToDateString } from '../lib/api';
 import type {
   AppSettings,
   Manufacturer,
@@ -471,10 +471,10 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     });
   }, [medicines, query, mode, stockTab, stockFilter]);
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const horizon30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-  const horizon60 = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
-  const horizon90 = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+  const todayStr = getBusinessDateString();
+  const horizon30 = addDaysToDateString(todayStr, 30);
+  const horizon60 = addDaysToDateString(todayStr, 60);
+  const horizon90 = addDaysToDateString(todayStr, 90);
 
   const expiryBatches = useMemo(() => {
     return batches.filter((b) => {
