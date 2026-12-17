@@ -151,7 +151,7 @@ async function recoverLocalService(code, signal) {
 function stopLocalService() {
   if (!serverProcess || serverProcess.killed) return;
   try {
-    // Kill the cmd.exe wrapper and its Node child together.
+    // Stop the standalone Node service and its descendants together.
     spawn('taskkill.exe', ['/PID', String(serverProcess.pid), '/T', '/F'], {
       windowsHide: true,
       stdio: 'ignore'
@@ -198,10 +198,12 @@ if (hasSingleInstanceLock) {
   app.whenReady().then(async () => {
     try {
       log('Desktop application starting.');
-      // Allow a previous service enough time to finish initialization before
-      // starting another process against the same local database.
+      // Probe briefly first. The server's data-directory lock prevents a
+      // second process from opening the same database if an older service is
+      // still completing startup, avoiding a fixed 12-second delay on every
+      // normal cold launch.
       try {
-        await waitForServer(12000);
+        await waitForServer(2500);
         usingExistingService = true;
         log('An existing local service is healthy; reusing it.');
       } catch (_) {
