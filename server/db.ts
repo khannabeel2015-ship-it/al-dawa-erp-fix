@@ -3,6 +3,7 @@ import path from 'path';
 import { createRequire } from 'module';
 import initSqlJs from 'sql.js';
 import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js';
+import { getBusinessDate } from './business-date.ts';
 
 const DATA_DIR = path.resolve(process.env.ALDAWA_DATA_DIR || path.join(process.cwd(), 'data'));
 const BACKUP_DIR = path.resolve(process.env.ALDAWA_BACKUP_DIR || path.join(process.cwd(), 'backups'));
@@ -483,6 +484,26 @@ export function createDatabaseBackup(
   ).run(backupName, filePath, stats.size, integrityStatus, triggerType, createdBy, new Date().toISOString());
 
   return { backupName, filePath, sizeBytes: stats.size, integrityStatus };
+}
+
+export function createDailyBackupIfNeeded(): { created: boolean; backupName?: string } {
+  const db = getDb();
+  const rows = db.prepare(
+    "SELECT key, value FROM application_settings WHERE key IN ('autoBackupDaily', 'backupDirectory', 'lastDailyBackupBusinessDate')"
+  ).all() as Array<{ key: string; value: string }>;
+  const settings = new Map(rows.map((row) => [row.key, row.value]));
+
+  if (settings.get('autoBackupDaily') === 'false') return { created: false };
+
+  const businessDate = getBusinessDate();
+  if (settings.get('lastDailyBackupBusinessDate') === businessDate) return { created: false };
+
+  const backup = createDatabaseBackup('AUTO_DAILY', 'system', settings.get('backupDirectory') || undefined);
+  db.prepare(
+    `INSERT INTO application_settings (key, value) VALUES ('lastDailyBackupBusinessDate', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(businessDate);
+  return { created: true, backupName: backup.backupName };
 }
 
 export function restoreDatabaseFromFile(sourcePath: string, restoredBy: string): void {
