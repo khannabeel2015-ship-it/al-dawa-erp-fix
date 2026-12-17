@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Download, Printer, ShieldCheck, DatabaseBackup, RefreshCw } from 'lucide-react';
-import { apiFetch, downloadCsv, formatPkr } from '../lib/api';
+import { apiFetch, downloadCsv, formatPkr, getBusinessDateString, addDaysToDateString } from '../lib/api';
 import type { AppSettings, AuditLog, BackupRecord, PermissionKey, Role, User } from '../types';
 
 interface AnalyticsAdminModulesProps {
@@ -45,8 +45,8 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   const [userTab, setUserTab] = useState<'USERS' | 'AUDIT'>('USERS');
 
   const [periodPreset, setPeriodPreset] = useState<'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'>('monthly');
-  const [fromDate, setFromDate] = useState(new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
-  const [toDate, setToDate] = useState(new Date().toISOString().slice(0, 10));
+  const [fromDate, setFromDate] = useState(addDaysToDateString(getBusinessDateString(), -30));
+  const [toDate, setToDate] = useState(getBusinessDateString());
   const [report, setReport] = useState<ReportPayload | null>(null);
 
   const [users, setUsers] = useState<User[]>([]);
@@ -96,13 +96,12 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
   const applyPeriodPreset = (p: 'daily' | 'weekly' | 'monthly' | 'yearly') => {
     setPeriodPreset(p);
-    const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
+    const todayStr = getBusinessDateString();
     setToDate(todayStr);
     if (p === 'daily') {
       setFromDate(todayStr);
     } else if (p === 'weekly') {
-      setFromDate(new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10));
+      setFromDate(addDaysToDateString(todayStr, -6));
     } else if (p === 'monthly') {
       setFromDate(`${todayStr.slice(0, 7)}-01`);
     } else if (p === 'yearly') {
