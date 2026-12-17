@@ -16,7 +16,7 @@ export function getBusinessDate(now: Date = new Date()): string {
 }
 
 export function shiftBusinessDate(date: string, dayOffset: number): string {
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(date);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!match || !Number.isInteger(dayOffset)) {
     throw new RangeError('A valid YYYY-MM-DD date and whole-day offset are required.');
   }
