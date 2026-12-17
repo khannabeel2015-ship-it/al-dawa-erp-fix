@@ -7,6 +7,15 @@ export function getBusinessDateString(now: Date = new Date()): string {
   return new Date(now.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+// Display timestamps in the pharmacy's timezone, independent of the Windows timezone.
+export function formatBusinessDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('en-PK', {
+    timeZone: 'Asia/Karachi', dateStyle: 'short', timeStyle: 'short', hour12: true,
+  }).format(date);
+}
+
 // Add calendar days to a YYYY-MM-DD date without local-time or daylight-saving shifts.
 export function addDaysToDateString(dateString: string, days: number): string {
   const [year, month, day] = dateString.split('-').map(Number);
