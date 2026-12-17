@@ -58,9 +58,9 @@ await build({
 });
 
 fs.copyFileSync(wasmSrc, path.join(outDir, 'sql-wasm.wasm'));
-// Node 13.14 has a known Windows libuv timer assertion. Node 12.22.12 is
-// the final official Node.js release line that supports Windows 7 and includes
-// the timer fixes needed by this desktop service.
+// Node 12.22.12 is the final official Node.js release line that supports
+// Windows 7. This runtime choice does not rule out hardware/firmware timer
+// counter problems on an individual PC; those require on-device verification.
 await downloadFile('https://nodejs.org/dist/v12.22.12/win-x64/node.exe', nodeExe);
 fs.cpSync(distDir, publicOut, { recursive: true, force: true });
 
