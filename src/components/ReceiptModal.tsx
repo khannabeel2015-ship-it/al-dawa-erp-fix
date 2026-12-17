@@ -1,5 +1,5 @@
-import { formatBusinessDateTime,  Printer, X } from 'lucide-react';
-import { formatPkr } from '../lib/api';
+import { Printer, X } from 'lucide-react';
+import { formatPkr, formatBusinessDateTime } from '../lib/api';
 import type { AppSettings, Sale } from '../types';
 
 interface ReceiptModalProps {
