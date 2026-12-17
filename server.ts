@@ -1,7 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { initDb } from './server/db.ts';
+import { getDatabaseHealth, initDb } from './server/db.ts';
 import { seedIfEmpty } from './server/seed.ts';
 import { createApiRouter } from './server/routes.ts';
 
@@ -67,7 +67,16 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
 
   app.use('/api', createApiRouter());
-  app.get('/healthz', (_req, res) => res.json({ ok: true }));
+  app.get('/healthz', (_req, res) => {
+    try {
+      const health = getDatabaseHealth();
+      res.status(health.ok ? 200 : 503).json(health);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('Database health check failed:', message);
+      res.status(503).json({ ok: false, error: message });
+    }
+  });
 
   const appRoot = path.resolve(process.env.ALDAWA_APP_ROOT || process.cwd());
   const primaryDist = path.resolve(appRoot, 'dist');
