@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { replaceDatabaseFile } from './db.ts';
 import {
+  DB_PATH,
   getActiveSqliteDriver,
+  getDatabaseHealth,
   getDb,
   initDb,
   resetDbInstanceForTesting,
@@ -70,6 +72,30 @@ test('Windows 7 sql.js driver starts clean and transaction rollback works', asyn
     if (userCount === 0) seedIfEmpty();
     verifyCleanFirstRun();
     verifyRollback();
+
+    // Verify a committed Windows 7/sql.js write survives a full service restart.
+    const marker = `sqljs-reopen-${Date.now()}`;
+    runInTransaction((tx) => {
+      tx.prepare(
+        `INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, details, created_at)
+         VALUES (1, 'admin', 'TEST_PERSISTENCE', 'test', ?, 'persistence smoke test', ?)`
+      ).run(marker, new Date().toISOString());
+    });
+    const health = getDatabaseHealth();
+    assert.equal(health.ok, true);
+    assert.equal(health.driver, 'sql.js');
+    assert.equal(health.databaseFileExists, true);
+    assert.ok(health.databaseFileSizeBytes > 0);
+    assert.ok(health.lastSuccessfulPersistAt);
+    assert.ok(fs.existsSync(DB_PATH));
+
+    resetDbInstanceForTesting();
+    await initDb();
+    const reopened = getDb().prepare(
+      'SELECT details FROM audit_logs WHERE entity_id = ?'
+    ).get(marker) as { details: string } | undefined;
+    assert.equal(reopened?.details, 'persistence smoke test');
+    getDb().prepare('DELETE FROM audit_logs WHERE entity_id = ?').run(marker);
   } finally {
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
