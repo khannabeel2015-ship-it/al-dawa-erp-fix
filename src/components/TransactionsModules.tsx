@@ -991,7 +991,10 @@ export function TransactionsModules({
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#172B4D]">Medicine Batch Items</span>
+                  <div>
+                    <span className="font-semibold text-[#172B4D]">Medicine Batch Items</span>
+                    <p className="text-[10px] text-[#64748B]">TP discount is applied first; extra discount is applied to the reduced price. Bonus quantity adds stock without increasing the supplier bill.</p>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -1179,7 +1182,8 @@ export function TransactionsModules({
                       <th className="text-left px-3 py-2.5">Medicine</th>
                       <th className="text-left px-3 py-2.5">Batch</th>
                       <th className="text-left px-3 py-2.5">Expiry</th>
-                      <th className="text-right px-3 py-2.5">Quantity</th>
+                      <th className="text-right px-3 py-2.5">Paid Qty</th>
+                      <th className="text-right px-3 py-2.5">Bonus</th>
                       <th className="text-left px-3 py-2.5">Unit</th>
                       <th className="text-right px-3 py-2.5">Rate</th>
                       <th className="text-right px-3 py-2.5">Discount</th>
@@ -1194,6 +1198,7 @@ export function TransactionsModules({
                         <td className="px-3 py-2.5 font-mono">{item.batchNumber || '-'}</td>
                         <td className="px-3 py-2.5 font-mono">{item.expiryDate || '-'}</td>
                         <td className="px-3 py-2.5 text-right font-mono">{item.qty}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-emerald-700">{item.bonusQty || 0}</td>
                         <td className="px-3 py-2.5">{item.unit}</td>
                         <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.unitCostPaisas)}</td>
                         <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.discountPaisas)}</td>
@@ -1201,7 +1206,7 @@ export function TransactionsModules({
                         <td className="px-3 py-2.5 text-right font-mono font-semibold">{formatPkr(item.lineTotalPaisas)}</td>
                       </tr>
                     ))}
-                    {(!viewPurchase.items || viewPurchase.items.length === 0) && <tr><td colSpan={9} className="px-3 py-6 text-center text-[#64748B]">No item details are available for this bill.</td></tr>}
+                    {(!viewPurchase.items || viewPurchase.items.length === 0) && <tr><td colSpan={10} className="px-3 py-6 text-center text-[#64748B]">No item details are available for this bill.</td></tr>}
                   </tbody>
                 </table>
               </div>
