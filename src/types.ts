@@ -188,6 +188,7 @@ export interface PurchaseItem {
   expiryDate: string;
   unit: SellingUnit;
   qty: number;
+  bonusQty: number;
   qtyBase: number;
   unitCostPaisas: number;
   discountPaisas: number;
