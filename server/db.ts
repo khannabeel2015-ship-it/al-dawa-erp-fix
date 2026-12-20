@@ -110,7 +110,11 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
 
   if (mainValid) {
     // The main database is sound; a leftover .previous file is only stale recovery data.
-    if (previousExists) fs.unlinkSync(previousPath);
+    if (previousExists) {
+      try { fs.unlinkSync(previousPath); } catch (error) {
+        console.warn('The active database is valid, but its stale recovery snapshot could not be removed:', error);
+      }
+    }
   } else if (previousValid) {
     // Never discard the last known-good snapshot when the main file is corrupt.
     if (mainExists) {
@@ -143,7 +147,23 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
 
   // A .tmp snapshot beside an already valid main/previous database is stale
   // and can be discarded after the committed database has been selected.
-  if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+  if (fs.existsSync(tempPath)) {
+    try { fs.unlinkSync(tempPath); } catch (error) {
+      console.warn('A stale temporary database snapshot could not be removed:', error);
+    }
+  }
+}
+
+export function installDatabaseSnapshot(sourcePath: string, destinationPath: string): void {
+  const tempPath = `${destinationPath}.tmp`;
+  fs.copyFileSync(sourcePath, tempPath);
+  const fd = fs.openSync(tempPath, 'r+');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  replaceDatabaseFile(tempPath, destinationPath);
 }
 
 export function replaceDatabaseFile(tempPath: string, filePath: string): void {
@@ -171,11 +191,16 @@ export function replaceDatabaseFile(tempPath: string, filePath: string): void {
     throw error;
   }
 
-  if (fs.existsSync(previousPath)) fs.unlinkSync(previousPath);
+  // The new main file is installed. A stale previous snapshot is safe to leave;
+  // startup validates the main file before removing it.
+  if (fs.existsSync(previousPath)) {
+    try { fs.unlinkSync(previousPath); } catch { /* recoverDatabaseFile cleans it on next launch */ }
+  }
 }
 
-class SqlJsDbAdapter implements DbLike {
+export class SqlJsDbAdapter implements DbLike {
   private raw: SqlJsDatabase;
+  private SQL: SqlJsStatic;
   private filePath: string | null;
   private txDepth = 0;
   private closed = false;
@@ -184,12 +209,15 @@ class SqlJsDbAdapter implements DbLike {
   private lastPersistedBytes: Buffer | null = null;
 
   constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
+    this.SQL = SQL;
     this.filePath = filePath;
     if (filePath) recoverDatabaseFile(filePath, SQL);
     if (initialBytes) {
       this.raw = new SQL.Database(initialBytes);
     } else if (filePath && fs.existsSync(filePath)) {
-      this.raw = new SQL.Database(new Uint8Array(fs.readFileSync(filePath)));
+      const bytes = fs.readFileSync(filePath);
+      this.lastPersistedBytes = Buffer.from(bytes);
+      this.raw = new SQL.Database(new Uint8Array(bytes));
     } else {
       this.raw = new SQL.Database();
     }
@@ -217,6 +245,23 @@ class SqlJsDbAdapter implements DbLike {
     } catch (error) {
       lastPersistError = error instanceof Error ? error.message : String(error);
       console.error(`SQLite snapshot persistence failed for ${this.filePath}: ${lastPersistError}`);
+      // sql.js COMMIT changes memory before its snapshot reaches disk. Restore
+      // the last committed bytes so a failed request cannot remain committed in RAM.
+      try {
+        const rollbackBytes = this.lastPersistedBytes ||
+          (this.filePath && fs.existsSync(this.filePath) ? Buffer.from(fs.readFileSync(this.filePath)) : null) ||
+          (this.filePath && fs.existsSync(`${this.filePath}.previous`) ? Buffer.from(fs.readFileSync(`${this.filePath}.previous`)) : null);
+        this.raw.close();
+        this.raw = rollbackBytes
+          ? new this.SQL.Database(new Uint8Array(rollbackBytes))
+          : new this.SQL.Database();
+        this.raw.exec('PRAGMA foreign_keys = ON;');
+        this.txDepth = 0;
+      } catch (restoreError) {
+        this.closed = true;
+        console.error('Could not restore the last committed in-memory database snapshot:', restoreError);
+        throw new Error(`Database persistence failed and in-memory recovery also failed. Stop using the ERP and restart it. Original error: ${lastPersistError}`);
+      }
       throw error;
     }
   }
@@ -550,7 +595,7 @@ export function restoreDatabaseFromFile(sourcePath: string, restoredBy: string):
       if (fs.existsSync(sideFile)) fs.unlinkSync(sideFile);
     }
 
-    fs.copyFileSync(sourcePath, DB_PATH);
+    installDatabaseSnapshot(sourcePath, DB_PATH);
     dbInstance = new SqlJsDbAdapter(cachedSqlJs, DB_PATH);
     activeDriver = 'sql.js';
     runMigrations(dbInstance);
@@ -1090,7 +1135,42 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_purchases_purchase_date ON purchases(purchase_date);
       CREATE INDEX IF NOT EXISTS idx_stock_movements_medicine_created ON stock_movements(medicine_id, created_at);
     `,
-  }
+  },
+  {
+    version: 8,
+    name: 'track_item_tax_for_accurate_sale_returns',
+    sql: `
+      ALTER TABLE sale_items ADD COLUMN tax_paisas INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sales_return_items ADD COLUMN tax_paisas INTEGER NOT NULL DEFAULT 0;
+      -- Older invoices stored tax only at header level. Allocate it proportionally
+      -- to historical item values; the last item receives the exact remainder so
+      -- every invoice's allocated item tax still sums to its original header tax.
+      UPDATE sale_items
+      SET tax_paisas = CASE
+        WHEN id = (SELECT MAX(si2.id) FROM sale_items si2 WHERE si2.sale_id = sale_items.sale_id) THEN 0
+        ELSE COALESCE((
+          SELECT CAST((s.tax_paisas * 1.0 * sale_items.line_total_paisas) / NULLIF(s.subtotal_paisas, 0) AS INTEGER)
+          FROM sales s WHERE s.id = sale_items.sale_id
+        ), 0)
+      END;
+      UPDATE sale_items
+      SET tax_paisas = COALESCE((
+        SELECT s.tax_paisas - COALESCE((
+          SELECT SUM(si2.tax_paisas) FROM sale_items si2
+          WHERE si2.sale_id = sale_items.sale_id AND si2.id <> sale_items.id
+        ), 0)
+        FROM sales s WHERE s.id = sale_items.sale_id
+      ), 0)
+      WHERE id = (SELECT MAX(si3.id) FROM sale_items si3 WHERE si3.sale_id = sale_items.sale_id);
+    `,
+  },
+  {
+    version: 9,
+    name: 'track_free_bonus_quantity_on_purchase_items',
+    sql: `
+      ALTER TABLE purchase_items ADD COLUMN bonus_qty INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function runMigrations(db: DbLike): void {

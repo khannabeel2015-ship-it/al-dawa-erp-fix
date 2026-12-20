@@ -1,10 +1,11 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
-@theme {
+:root {
   --font-display: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
   --font-sans: "DM Sans", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-
   --color-navy-900: #172B4D;
   --color-navy-800: #1E365F;
   --color-navy-700: #274475;
