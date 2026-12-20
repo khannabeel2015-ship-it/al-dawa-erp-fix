@@ -2083,6 +2083,7 @@ export function createApiRouter(): express.Router {
           }
           const amounts = calculatePurchaseLineAmounts({
             qty,
+            bonusQty,
             unitCostPaisas: unitCost,
             pricingMode,
             discountPercent,
@@ -2152,6 +2153,7 @@ export function createApiRouter(): express.Router {
           const pricingMode = it.pricingMode || 'MANUAL';
           const amounts = calculatePurchaseLineAmounts({
             qty: Number(it.qty),
+            bonusQty,
             unitCostPaisas: Number(it.unitCostPaisas),
             pricingMode,
             discountPercent: Number(it.discountPercent ?? 0),
