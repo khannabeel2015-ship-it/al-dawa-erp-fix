@@ -11,6 +11,7 @@ import {
 } from './db.ts';
 import type { AppSettings, PaymentMethod, PermissionKey, SellingUnit } from '../src/types.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
+import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
 
 interface AuthedUser {
   id: number;
@@ -2080,17 +2081,16 @@ export function createApiRouter(): express.Router {
               !Number.isSafeInteger(lineTax) || lineTax < 0) {
             throw new Error('Every purchase item requires a valid medicine, batch, expiry date, whole-number paid/bonus quantities, and valid prices and discounts.');
           }
-          const gross = qty * unitCost;
-          if (!Number.isSafeInteger(gross)) throw new Error('Purchase line gross amount is too large.');
-          const firstDiscount = pricingMode === 'AUTO' ? Math.round(gross * (discountPercent / 100)) : Number(it.discountPaisas || 0);
-          const secondDiscount = pricingMode === 'AUTO' ? Math.round((gross - firstDiscount) * (extraDiscountPercent / 100)) : 0;
-          const lineDiscount = firstDiscount + secondDiscount;
-          if (!Number.isSafeInteger(lineDiscount) || lineDiscount < 0 || lineDiscount > gross) {
-            throw new Error('Purchase line discount cannot exceed its gross amount.');
-          }
-          const lineTotal = gross - lineDiscount + lineTax;
-          if (!Number.isSafeInteger(lineTotal) || lineTotal < 0) throw new Error('Purchase line total is invalid.');
-          subtotalPaisas += lineTotal;
+          const amounts = calculatePurchaseLineAmounts({
+            qty,
+            unitCostPaisas: unitCost,
+            pricingMode,
+            discountPercent,
+            extraDiscountPercent,
+            manualDiscountPaisas: Number(it.discountPaisas || 0),
+            taxPaisas: lineTax,
+          });
+          subtotalPaisas += amounts.lineTotalPaisas;
           if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('Purchase total is too large.');
         }
 
@@ -2149,13 +2149,18 @@ export function createApiRouter(): express.Router {
           const receivedQty = Number(it.qty) + bonusQty;
           const qtyBase = Math.round(receivedQty * factor);
           if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase received base quantity is invalid.');
-          const grossPaisas = Math.round(Number(it.qty) * Number(it.unitCostPaisas));
           const pricingMode = it.pricingMode || 'MANUAL';
-          const firstDiscount = pricingMode === 'AUTO' ? Math.round(grossPaisas * (Number(it.discountPercent ?? 0) / 100)) : Math.round(it.discountPaisas || 0);
-          const secondDiscount = pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscount) * (Number(it.extraDiscountPercent ?? 0) / 100)) : 0;
-          const totalDiscount = firstDiscount + secondDiscount;
-          const lineNetCost = grossPaisas - totalDiscount + Math.round(it.taxPaisas || 0);
-          if (!Number.isSafeInteger(lineNetCost) || lineNetCost < 0) throw new Error('Purchase net line cost is invalid.');
+          const amounts = calculatePurchaseLineAmounts({
+            qty: Number(it.qty),
+            unitCostPaisas: Number(it.unitCostPaisas),
+            pricingMode,
+            discountPercent: Number(it.discountPercent ?? 0),
+            extraDiscountPercent: Number(it.extraDiscountPercent ?? 0),
+            manualDiscountPaisas: Number(it.discountPaisas || 0),
+            taxPaisas: Number(it.taxPaisas || 0),
+          });
+          const totalDiscount = amounts.discountPaisas;
+          const lineNetCost = amounts.lineTotalPaisas;
           const costPerBaseX100 = Math.round((lineNetCost * 100) / qtyBase);
 
           // Create or add to batch (never overwrite historical unrelated batches)
