@@ -225,6 +225,30 @@ export function createApiRouter(): express.Router {
 
   router.put('/settings', requirePerm('settings'), (req: AuthedRequest, res: Response) => {
     const body = req.body as Partial<AppSettings>;
+    const numericSettings: Array<{ key: keyof AppSettings; min: number; max: number; integer?: boolean }> = [
+      { key: 'maxDiscountPercent', min: 0, max: 100 },
+      { key: 'defaultTaxPercent', min: 0, max: 100 },
+      { key: 'lowStockDefaultThreshold', min: 0, max: 100000000, integer: true },
+      { key: 'expiryAlertDays', min: 0, max: 3650, integer: true },
+    ];
+    for (const rule of numericSettings) {
+      const value = body[rule.key];
+      if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < rule.min || value > rule.max || (rule.integer && !Number.isSafeInteger(value)))) {
+        res.status(400).json({ error: `Invalid setting value for ${rule.key}.` });
+        return;
+      }
+    }
+    const booleanSettings: Array<keyof AppSettings> = ['autoBackupAfterSale', 'autoBackupDaily', 'profitProtectionEnabled', 'allowNegativeStock', 'allowExpiredSaleOverride', 'setupCompleted'];
+    for (const key of booleanSettings) {
+      if (body[key] !== undefined && typeof body[key] !== 'boolean') {
+        res.status(400).json({ error: `Setting ${key} must be true or false.` });
+        return;
+      }
+    }
+    if (body.receiptSize !== undefined && !['58mm', '80mm'].includes(String(body.receiptSize))) {
+      res.status(400).json({ error: 'Receipt size must be 58mm or 80mm.' });
+      return;
+    }
     const allowedKeys: Array<keyof AppSettings> = [
       'pharmacyName',
       'pharmacyAddress',
