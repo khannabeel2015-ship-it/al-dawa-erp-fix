@@ -1395,6 +1395,7 @@ export function createApiRouter(): express.Router {
           unitPricePaisas: number;
           lineDiscountPaisas: number;
           lineTotalPaisas: number;
+          lineTaxPaisas: number;
           cogsPaisas: number;
           allocations: Array<{ batchId: number; batchNumber: string; qtyBase: number; costPerBaseX100: number }>;
         }> = [];
@@ -1506,6 +1507,7 @@ export function createApiRouter(): express.Router {
             unitPricePaisas,
             lineDiscountPaisas,
             lineTotalPaisas,
+            lineTaxPaisas,
             cogsPaisas: itemCogsPaisas,
             allocations,
           });
@@ -1588,10 +1590,10 @@ export function createApiRouter(): express.Router {
             .prepare(
               `INSERT INTO sale_items (
                 sale_id, medicine_id, unit, qty, qty_base, unit_price_paisas,
-                line_discount_paisas, line_total_paisas, cogs_paisas, returned_qty_base
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+                line_discount_paisas, line_total_paisas, tax_paisas, cogs_paisas, returned_qty_base
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
             )
-            .run(saleId, pi.medicineId, pi.unit, pi.qty, pi.qtyBase, pi.unitPricePaisas, pi.lineDiscountPaisas, pi.lineTotalPaisas, pi.cogsPaisas);
+            .run(saleId, pi.medicineId, pi.unit, pi.qty, pi.qtyBase, pi.unitPricePaisas, pi.lineDiscountPaisas, pi.lineTotalPaisas, pi.lineTaxPaisas, pi.cogsPaisas);
           const saleItemId = Number(siRes.lastInsertRowid);
 
           for (const alloc of pi.allocations) {
@@ -1780,6 +1782,7 @@ export function createApiRouter(): express.Router {
           qtyBase: number;
           unitPricePaisas: number;
           lineTotalPaisas: number;
+          taxPaisas: number;
           cogsReversedPaisas: number;
         }> = [];
 
@@ -1807,6 +1810,7 @@ export function createApiRouter(): express.Router {
                 unit_price_paisas: number;
                 line_total_paisas: number;
                 returned_qty_base: number;
+                tax_paisas: number;
                 box_to_strip: number;
                 strip_to_tablet: number;
               }
@@ -1821,7 +1825,14 @@ export function createApiRouter(): express.Router {
           // Proportional net value after invoice discount
           const effectiveLineTotal = Math.round((si.line_total_paisas * (100 - sale.discount_percent)) / 100);
           const returnLinePaisas = Math.round((effectiveLineTotal * qtyToReturn) / si.qty_base);
-          totalReturnValuePaisas += returnLinePaisas;
+          // Refund stored tax for the returned portion. Cumulative rounding ensures
+          // multiple partial returns refund exactly the original item tax.
+          const itemTaxPaisas = Number(si.tax_paisas || 0);
+          const taxBeforeReturn = Math.round((itemTaxPaisas * si.returned_qty_base) / si.qty_base);
+          const taxAfterReturn = Math.round((itemTaxPaisas * (si.returned_qty_base + qtyToReturn)) / si.qty_base);
+          const returnTaxPaisas = taxAfterReturn - taxBeforeReturn;
+          totalReturnValuePaisas += returnLinePaisas + returnTaxPaisas;
+          if (!Number.isSafeInteger(totalReturnValuePaisas)) throw new Error('Return total is too large to process safely.');
 
           // Restore exact batches in reverse allocation order
           const allocations = tx
@@ -1867,6 +1878,7 @@ export function createApiRouter(): express.Router {
             qtyBase: qtyToReturn,
             unitPricePaisas: Math.round(returnLinePaisas / qtyToReturn),
             lineTotalPaisas: returnLinePaisas,
+            taxPaisas: returnTaxPaisas,
             cogsReversedPaisas: reversedCogs,
           });
         }
@@ -1886,9 +1898,9 @@ export function createApiRouter(): express.Router {
 
         for (const ri of retItemsToInsert) {
           tx.prepare(
-            `INSERT INTO sales_return_items (sales_return_id, sale_item_id, medicine_id, batch_id, unit, qty, qty_base, unit_price_paisas, line_total_paisas, cogs_reversed_paisas)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          ).run(srId, ri.saleItemId, ri.medicineId, ri.batchId, ri.unit, ri.qty, ri.qtyBase, ri.unitPricePaisas, ri.lineTotalPaisas, ri.cogsReversedPaisas);
+            `INSERT INTO sales_return_items (sales_return_id, sale_item_id, medicine_id, batch_id, unit, qty, qty_base, unit_price_paisas, line_total_paisas, tax_paisas, cogs_reversed_paisas)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(srId, ri.saleItemId, ri.medicineId, ri.batchId, ri.unit, ri.qty, ri.qtyBase, ri.unitPricePaisas, ri.lineTotalPaisas, ri.taxPaisas, ri.cogsReversedPaisas);
         }
 
         // Update sale status without deleting original sale
