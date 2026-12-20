@@ -1101,7 +1101,7 @@ export function TransactionsModules({
                       </div>
                     </div>
                   );
-                })}}
+                })}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#E2E8F0]">
