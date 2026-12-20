@@ -110,7 +110,11 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
 
   if (mainValid) {
     // The main database is sound; a leftover .previous file is only stale recovery data.
-    if (previousExists) fs.unlinkSync(previousPath);
+    if (previousExists) {
+      try { fs.unlinkSync(previousPath); } catch (error) {
+        console.warn('The active database is valid, but its stale recovery snapshot could not be removed:', error);
+      }
+    }
   } else if (previousValid) {
     // Never discard the last known-good snapshot when the main file is corrupt.
     if (mainExists) {
@@ -143,7 +147,11 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
 
   // A .tmp snapshot beside an already valid main/previous database is stale
   // and can be discarded after the committed database has been selected.
-  if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+  if (fs.existsSync(tempPath)) {
+    try { fs.unlinkSync(tempPath); } catch (error) {
+      console.warn('A stale temporary database snapshot could not be removed:', error);
+    }
+  }
 }
 
 export function replaceDatabaseFile(tempPath: string, filePath: string): void {
