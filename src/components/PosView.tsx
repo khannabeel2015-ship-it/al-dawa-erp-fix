@@ -372,28 +372,58 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   };
 
   const handleResumeHeld = async (held: HeldSale) => {
-    const restoredLines: CartLine[] = [];
-    for (const item of held.items) {
-      const med = medicines.find((m) => m.id === item.medicineId);
-      if (med) {
+    try {
+      // The POS keeps only the first 35 medicines in memory. Fetch every missing
+      // held item before touching the held-sale record or replacing the current cart.
+      const heldIds = [...new Set(held.items.map((item) => item.medicineId))];
+      const cached = new Map(medicines.map((med) => [med.id, med]));
+      const missingIds = heldIds.filter((id) => !cached.has(id));
+      if (missingIds.length > 0) {
+        const fetched = await apiFetch<Medicine[]>(
+          `/api/medicines?status=ACTIVE&ids=${missingIds.join(',')}`
+        );
+        fetched.forEach((med) => cached.set(med.id, med));
+      }
+
+      const restoredLines: CartLine[] = [];
+      for (const item of held.items) {
+        const med = cached.get(item.medicineId);
+        if (!med || med.status !== 'ACTIVE') {
+          throw new Error(`Cannot restore held sale: medicine #${item.medicineId} is missing or inactive. The held sale has been kept.`);
+        }
+        if (!getEnabledUnits(med).includes(item.unit) || !Number.isSafeInteger(item.qty) || item.qty <= 0) {
+          throw new Error(`Cannot restore held sale: invalid unit or quantity for ${med.name}. The held sale has been kept.`);
+        }
         restoredLines.push({
-          uid: `${med.id}-${item.unit}-${Math.random()}`,
+          uid: `${med.id}-${item.unit}-${Date.now()}-${restoredLines.length}`,
           medicine: med,
           unit: item.unit,
           qty: item.qty,
-          lineDiscountPaisas: item.lineDiscountPaisas || 0,
+          lineDiscountPaisas: Math.max(0, Number(item.lineDiscountPaisas) || 0),
         });
       }
+      if (restoredLines.length !== held.items.length || restoredLines.length === 0) {
+        throw new Error('The held sale could not be fully restored. It has been kept unchanged.');
+      }
+
+      // Delete only after every medicine has been fetched and validated.
+      await apiFetch(`/api/pos/held/${held.id}`, { method: 'DELETE' });
+      setMedicines((current) => {
+        const merged = new Map(current.map((med) => [med.id, med]));
+        restoredLines.forEach((line) => merged.set(line.medicine.id, line.medicine));
+        return [...merged.values()];
+      });
+      setCart(restoredLines);
+      setSelectedCartUid(restoredLines[0]?.uid ?? null);
+      setCustomerId(held.customerId);
+      setDiscountPercent(String(held.discountPercent));
+      setSaleNotes(held.notes);
+      setShowHeldDrawer(false);
+      await loadPosData();
+      setTimeout(() => medSearchRef.current?.focus(), 30);
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Could not restore held sale.');
     }
-    setCart(restoredLines);
-    setSelectedCartUid(restoredLines[0]?.uid ?? null);
-    setCustomerId(held.customerId);
-    setDiscountPercent(String(held.discountPercent));
-    setSaleNotes(held.notes);
-    await apiFetch(`/api/pos/held/${held.id}`, { method: 'DELETE' });
-    setShowHeldDrawer(false);
-    await loadPosData();
-    setTimeout(() => medSearchRef.current?.focus(), 30);
   };
 
   const handleQuickCustomerPayment = async () => {
