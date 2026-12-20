@@ -171,7 +171,11 @@ export function replaceDatabaseFile(tempPath: string, filePath: string): void {
     throw error;
   }
 
-  if (fs.existsSync(previousPath)) fs.unlinkSync(previousPath);
+  // The new main file is installed. A stale previous snapshot is safe to leave;
+  // startup validates the main file before removing it.
+  if (fs.existsSync(previousPath)) {
+    try { fs.unlinkSync(previousPath); } catch { /* recoverDatabaseFile cleans it on next launch */ }
+  }
 }
 
 export class SqlJsDbAdapter implements DbLike {
