@@ -463,8 +463,8 @@ export function createDatabaseBackup(
         // to avoid a full database scan on the POS response path. Manual backups
         // retain the exhaustive integrity check for operator-requested verification.
         const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
-        const row = checkDb.prepare(pragma).get() as { integrity_check?: string; quick_check?: string } | undefined;
-        const checkResult = row?.integrity_check || row?.quick_check;
+        const checkRows = checkDb.prepare(pragma).all() as Array<Record<string, unknown>>;
+        const checkResult = checkRows[0] ? Object.values(checkRows[0])[0] : undefined;
         integrityStatus = checkResult === 'ok' ? 'VERIFIED' : String(checkResult || 'UNKNOWN');
       } finally {
         checkDb.close();
@@ -478,8 +478,8 @@ export function createDatabaseBackup(
       const checkDb = new nodeSqlite.DatabaseSync(filePath);
       try {
         const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
-        const row = checkDb.prepare(pragma).get() as { integrity_check?: string; quick_check?: string } | undefined;
-        const checkResult = row?.integrity_check || row?.quick_check;
+        const checkRows = checkDb.prepare(pragma).all() as Array<Record<string, unknown>>;
+        const checkResult = checkRows[0] ? Object.values(checkRows[0])[0] : undefined;
         integrityStatus = checkResult === 'ok' ? 'VERIFIED' : String(checkResult || 'UNKNOWN');
       } finally {
         checkDb.close();
