@@ -355,7 +355,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                     type="button"
                     onClick={() => applyPeriodPreset(p)}
                     className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer capitalize ${
-                      periodPreset === p ? 'bg-white text-[#172B4D] shadow-xs' : 'text-[#64748B]'
+                      periodPreset === p ? 'bg-white text-[#172B4D] shadow-sm' : 'text-[#64748B]'
                     }`}
                   >
                     {p}
