@@ -14,6 +14,7 @@ import {
   resetDbInstanceForTesting,
   runInTransaction,
   runMigrations,
+  SqlJsDbAdapter,
 } from './db.ts';
 import { seedIfEmpty } from './seed.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
@@ -352,5 +353,35 @@ test('Automatic daily backup is created once per Pakistan business day', async (
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
     fs.rmSync(backupDir, { recursive: true, force: true });
+  }
+});
+
+
+test('sql.js adapter rolls back an in-memory write when snapshot persistence fails', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-persist-failure-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const tmpPath = `${database}.tmp`;
+  const initial = new SQL.Database();
+  initial.exec('CREATE TABLE persistence_test (value TEXT)');
+  fs.writeFileSync(database, Buffer.from(initial.export()));
+  initial.close();
+
+  const adapter = new SqlJsDbAdapter(SQL, database);
+  const originalWriteFileSync = fs.writeFileSync;
+  try {
+    fs.writeFileSync = ((filePath: fs.PathLike | number, ...args: unknown[]) => {
+      if (String(filePath) === tmpPath) throw new Error('Simulated disk full');
+      return (originalWriteFileSync as (...values: unknown[]) => void)(filePath, ...args);
+    }) as typeof fs.writeFileSync;
+
+    assert.throws(() => adapter.prepare('INSERT INTO persistence_test (value) VALUES (?)').run('must-not-remain'), /Simulated disk full/);
+    fs.writeFileSync = originalWriteFileSync;
+    const count = adapter.prepare('SELECT COUNT(*) AS c FROM persistence_test').get() as { c: number };
+    assert.equal(Number(count.c), 0, 'A failed disk commit must not remain committed in memory');
+  } finally {
+    fs.writeFileSync = originalWriteFileSync;
+    adapter.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
