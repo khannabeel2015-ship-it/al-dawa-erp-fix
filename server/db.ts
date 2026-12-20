@@ -179,6 +179,9 @@ class SqlJsDbAdapter implements DbLike {
   private filePath: string | null;
   private txDepth = 0;
   private closed = false;
+  // Reuse the exact committed snapshot for the immediate post-sale backup.
+  // This avoids exporting the entire sql.js database a second time on each bill.
+  private lastPersistedBytes: Buffer | null = null;
 
   constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
     this.filePath = filePath;
@@ -208,6 +211,7 @@ class SqlJsDbAdapter implements DbLike {
         fs.closeSync(fd);
       }
       replaceDatabaseFile(tmpPath, this.filePath);
+      this.lastPersistedBytes = bytes;
       lastSuccessfulPersistAt = new Date().toISOString();
       lastPersistError = null;
     } catch (error) {
@@ -218,7 +222,9 @@ class SqlJsDbAdapter implements DbLike {
   }
 
   exportBytes(): Buffer {
-    return Buffer.from(this.raw.export());
+    // The buffer is immutable from callers' perspective; writeFileSync and
+    // sql.js Database constructors only read it. Fall back before first commit.
+    return this.lastPersistedBytes || Buffer.from(this.raw.export());
   }
 
   exec(sql: string): void {
