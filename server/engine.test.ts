@@ -126,6 +126,9 @@ test('POS and ledger query performance indexes are installed by migration', asyn
     ]) {
       assert.ok(names.has(expected), `Missing performance index: ${expected}`);
     }
+    const purchaseColumns = getDb().prepare('PRAGMA table_info(purchase_items)').all() as Array<{ name: string }>;
+    assert.ok(purchaseColumns.some((column) => column.name === 'bonus_qty'), 'Purchase items must store free bonus quantities');
+
   } finally {
     resetDbInstanceForTesting();
   }
