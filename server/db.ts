@@ -1123,6 +1123,34 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_purchases_purchase_date ON purchases(purchase_date);
       CREATE INDEX IF NOT EXISTS idx_stock_movements_medicine_created ON stock_movements(medicine_id, created_at);
     `,
+  },
+  {
+    version: 8,
+    name: 'track_item_tax_for_accurate_sale_returns',
+    sql: `
+      ALTER TABLE sale_items ADD COLUMN tax_paisas INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sales_return_items ADD COLUMN tax_paisas INTEGER NOT NULL DEFAULT 0;
+      -- Older invoices stored tax only at header level. Allocate it proportionally
+      -- to historical item values; the last item receives the exact remainder so
+      -- every invoice's allocated item tax still sums to its original header tax.
+      UPDATE sale_items
+      SET tax_paisas = CASE
+        WHEN id = (SELECT MAX(si2.id) FROM sale_items si2 WHERE si2.sale_id = sale_items.sale_id) THEN 0
+        ELSE COALESCE((
+          SELECT CAST((s.tax_paisas * 1.0 * sale_items.line_total_paisas) / NULLIF(s.subtotal_paisas, 0) AS INTEGER)
+          FROM sales s WHERE s.id = sale_items.sale_id
+        ), 0)
+      END;
+      UPDATE sale_items
+      SET tax_paisas = COALESCE((
+        SELECT s.tax_paisas - COALESCE((
+          SELECT SUM(si2.tax_paisas) FROM sale_items si2
+          WHERE si2.sale_id = sale_items.sale_id AND si2.id <> sale_items.id
+        ), 0)
+        FROM sales s WHERE s.id = sale_items.sale_id
+      ), 0)
+      WHERE id = (SELECT MAX(si3.id) FROM sale_items si3 WHERE si3.sale_id = sale_items.sale_id);
+    `,
   }
 ];
 
