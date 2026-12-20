@@ -84,12 +84,14 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
   const previousPath = `${filePath}.previous`;
   const tempPath = `${filePath}.tmp`;
 
-  const isValidDatabase = (candidatePath: string): boolean => {
+  const isValidDatabase = (candidatePath: string, fullCheck = true): boolean => {
     if (!fs.existsSync(candidatePath)) return false;
     let candidate: SqlJsDatabase | null = null;
     try {
       candidate = new SQL.Database(new Uint8Array(fs.readFileSync(candidatePath)));
-      const result = candidate.exec('PRAGMA integrity_check;');
+      // quick_check is sufficient for the normal startup path. Run the more
+      // expensive full integrity_check only when validating a recovery copy.
+      const result = candidate.exec(fullCheck ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);');
       const message = result[0]?.values?.[0]?.[0];
       return String(message || '').toLowerCase() === 'ok';
     } catch {
@@ -101,8 +103,10 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
 
   const mainExists = fs.existsSync(filePath);
   const previousExists = fs.existsSync(previousPath);
-  const mainValid = mainExists && isValidDatabase(filePath);
-  const previousValid = previousExists && isValidDatabase(previousPath);
+  const mainValid = mainExists && isValidDatabase(filePath, false);
+  // Do not load and fully scan the previous snapshot on every normal launch.
+  // It is checked thoroughly only if the active database fails quick_check.
+  const previousValid = !mainValid && previousExists && isValidDatabase(previousPath, true);
 
   if (mainValid) {
     // The main database is sound; a leftover .previous file is only stale recovery data.
