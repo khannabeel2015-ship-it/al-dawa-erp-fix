@@ -71,22 +71,23 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const paidRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
 
+  const medicineSearchRequest = useRef(0);
+
   const loadPosData = async () => {
     const [meds, custs, held] = await Promise.all([
-      apiFetch<Medicine[]>('/api/medicines'),
+      apiFetch<Medicine[]>('/api/medicines?status=ACTIVE&limit=35'),
       apiFetch<Customer[]>('/api/customers'),
       apiFetch<HeldSale[]>('/api/pos/held'),
     ]);
-    const activeMeds = meds.filter((m) => m.status === 'ACTIVE');
-    setMedicines(activeMeds);
+    setMedicines(meds);
     setCustomers(custs);
     setHeldSales(held);
     const walkIn = custs.find((c) => c.isWalkIn);
     if (walkIn && !custs.some((c) => c.id === customerId)) {
       setCustomerId(walkIn.id);
     }
-    if (activeMeds.length > 0 && (!selectedMed || !activeMeds.some((m) => m.id === selectedMed.id))) {
-      setSelectedMed(activeMeds[0]);
+    if (meds.length > 0 && (!selectedMed || !meds.some((m) => m.id === selectedMed.id))) {
+      setSelectedMed(meds[0]);
     }
   };
 
@@ -94,6 +95,25 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     void loadPosData();
     setTimeout(() => medSearchRef.current?.focus(), 40);
   }, []);
+
+  // Search on the server instead of downloading and filtering the entire medicine
+  // catalogue on every POS opening. Ignore stale responses when the user types quickly.
+  useEffect(() => {
+    const requestId = ++medicineSearchRequest.current;
+    const query = medQuery.trim();
+    const handle = setTimeout(async () => {
+      try {
+        const suffix = query ? `&q=${encodeURIComponent(query)}` : '';
+        const results = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=35${suffix}`);
+        if (requestId === medicineSearchRequest.current) setMedicines(results);
+      } catch (error) {
+        if (requestId === medicineSearchRequest.current) {
+          setErrorMsg((error as Error).message || 'Medicine search failed.');
+        }
+      }
+    }, query ? 160 : 0);
+    return () => clearTimeout(handle);
+  }, [medQuery]);
 
   useEffect(() => {
     if (selectedMed && !getEnabledUnits(selectedMed).includes(selectedUnit)) {
