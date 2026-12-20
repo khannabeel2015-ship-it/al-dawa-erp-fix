@@ -1115,7 +1115,9 @@ export function createApiRouter(): express.Router {
         ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
 
         const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
-        const delta = Math.round(qty * factor) * (adjustmentType === 'ADD' ? 1 : -1);
+        const adjustedBaseQty = qty * factor;
+        if (!Number.isSafeInteger(adjustedBaseQty) || adjustedBaseQty <= 0) throw new Error('Stock adjustment quantity is too large or invalid.');
+        const delta = adjustedBaseQty * (adjustmentType === 'ADD' ? 1 : -1);
         const settings = getSettingsMap();
         if (batch.qty_base + delta < 0 && !settings.allowNegativeStock) {
           throw new Error(`Insufficient stock in batch ${batch.batch_number}. Available: ${batch.qty_base} base units.`);
@@ -2242,7 +2244,7 @@ export function createApiRouter(): express.Router {
           const qtyBase = Number(item.qty_base);
           if (qtyBase <= 0) throw new Error('Invalid stock quantity on this purchase line.');
           const lineTotal = Math.round(Number(item.qty) * newUnitCost) - Number(item.discount_paisas) + Number(item.tax_paisas);
-          if (lineTotal < 0) throw new Error('The updated line total cannot be negative.');
+          if (!Number.isSafeInteger(lineTotal) || lineTotal < 0) throw new Error('The updated line total is invalid or too large.');
           tx.prepare('UPDATE purchase_items SET unit_cost_paisas = ?, line_total_paisas = ? WHERE id = ?').run(newUnitCost, lineTotal, itemId);
 
           const batchCost = tx.prepare(
@@ -2260,8 +2262,10 @@ export function createApiRouter(): express.Router {
           tx.prepare('UPDATE medicine_batches SET purchase_cost_paisas = ?, cost_per_base_x100 = ? WHERE id = ?')
             .run(avgBoxCost, avgCostPerBaseX100, batchId);
           subtotalPaisas += lineTotal;
+          if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('The corrected purchase subtotal is too large.');
         }
         const totalPaisas = Math.max(0, subtotalPaisas - purchase.discount_paisas + purchase.tax_paisas);
+        if (!Number.isSafeInteger(totalPaisas)) throw new Error('The corrected purchase total is too large.');
         if (totalPaisas < purchase.paid_paisas) {
           throw new Error('The corrected bill total is below the amount already paid. Record or correct the supplier payment first.');
         }
