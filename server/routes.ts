@@ -2028,6 +2028,10 @@ export function createApiRouter(): express.Router {
         unit: SellingUnit;
         qty: number;
         unitCostPaisas: number;
+        pricingMode?: 'AUTO' | 'MANUAL';
+        discountPercent?: number;
+        extraDiscountPercent?: number;
+        bonusQty?: number;
         discountPaisas?: number;
         taxPaisas?: number;
       }>;
@@ -2056,21 +2060,31 @@ export function createApiRouter(): express.Router {
         let subtotalPaisas = 0;
         for (const it of body.items) {
           const qty = Number(it.qty);
+          const bonusQty = Number(it.bonusQty ?? 0);
           const unitCost = Number(it.unitCostPaisas);
-          const lineDiscount = Number(it.discountPaisas || 0);
+          const pricingMode = it.pricingMode || 'MANUAL';
+          const discountPercent = Number(it.discountPercent ?? 0);
+          const extraDiscountPercent = Number(it.extraDiscountPercent ?? 0);
           const lineTax = Number(it.taxPaisas || 0);
           const expiry = String(it.expiryDate || '');
           if (!Number.isSafeInteger(Number(it.medicineId)) || Number(it.medicineId) <= 0 ||
               !it.batchNumber?.trim() || it.batchNumber.trim().length > 80 ||
               !isValidDateOnly(expiry) ||
               !Number.isSafeInteger(qty) || qty <= 0 ||
+              !Number.isSafeInteger(bonusQty) || bonusQty < 0 || !Number.isSafeInteger(qty + bonusQty) ||
               !Number.isSafeInteger(unitCost) || unitCost < 0 ||
-              !Number.isSafeInteger(lineDiscount) || lineDiscount < 0 ||
+              !['AUTO', 'MANUAL'].includes(pricingMode) ||
+              !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 ||
+              !Number.isFinite(extraDiscountPercent) || extraDiscountPercent < 0 || extraDiscountPercent > 100 ||
               !Number.isSafeInteger(lineTax) || lineTax < 0) {
-            throw new Error('Every purchase item requires a valid medicine, batch, expiry date, whole-number quantity, and non-negative prices, discounts, and taxes.');
+            throw new Error('Every purchase item requires a valid medicine, batch, expiry date, whole-number paid/bonus quantities, and valid prices and discounts.');
           }
           const gross = qty * unitCost;
-          if (!Number.isSafeInteger(gross) || lineDiscount > gross) {
+          if (!Number.isSafeInteger(gross)) throw new Error('Purchase line gross amount is too large.');
+          const firstDiscount = pricingMode === 'AUTO' ? Math.round(gross * discountPercent / 100) : Number(it.discountPaisas || 0);
+          const secondDiscount = pricingMode === 'AUTO' ? Math.round((gross - firstDiscount) * extraDiscountPercent / 100) : 0;
+          const lineDiscount = firstDiscount + secondDiscount;
+          if (!Number.isSafeInteger(lineDiscount) || lineDiscount < 0 || lineDiscount > gross) {
             throw new Error('Purchase line discount cannot exceed its gross amount.');
           }
           const lineTotal = gross - lineDiscount + lineTax;
@@ -2130,9 +2144,17 @@ export function createApiRouter(): express.Router {
             throw new Error(`Invalid selling unit for medicine #${it.medicineId}.`);
           }
           const factor = getUnitFactor(it.unit, med.box_to_strip, med.strip_to_tablet);
-          const qtyBase = Math.round(it.qty * factor);
-          if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase base quantity is invalid.');
-          const lineNetCost = Math.round(it.qty * it.unitCostPaisas) - Math.round(it.discountPaisas || 0) + Math.round(it.taxPaisas || 0);
+          const bonusQty = Number(it.bonusQty ?? 0);
+          const receivedQty = Number(it.qty) + bonusQty;
+          const qtyBase = Math.round(receivedQty * factor);
+          if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase received base quantity is invalid.');
+          const grossPaisas = Math.round(Number(it.qty) * Number(it.unitCostPaisas));
+          const pricingMode = it.pricingMode || 'MANUAL';
+          const firstDiscount = pricingMode === 'AUTO' ? Math.round(grossPaisas * Number(it.discountPercent ?? 0) / 100) : Math.round(it.discountPaisas || 0);
+          const secondDiscount = pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscount) * Number(it.extraDiscountPercent ?? 0) / 100) : 0;
+          const totalDiscount = firstDiscount + secondDiscount;
+          const lineNetCost = grossPaisas - totalDiscount + Math.round(it.taxPaisas || 0);
+          if (!Number.isSafeInteger(lineNetCost) || lineNetCost < 0) throw new Error('Purchase net line cost is invalid.');
           const costPerBaseX100 = Math.round((lineNetCost * 100) / qtyBase);
 
           // Create or add to batch (never overwrite historical unrelated batches)
@@ -2183,8 +2205,8 @@ export function createApiRouter(): express.Router {
           tx.prepare(
             `INSERT INTO purchase_items (
               purchase_id, medicine_id, batch_id, batch_number, mfg_date, expiry_date,
-              unit, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, line_total_paisas
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              unit, qty, bonus_qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, line_total_paisas
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(
             purchaseId,
             it.medicineId,
@@ -2194,9 +2216,10 @@ export function createApiRouter(): express.Router {
             it.expiryDate,
             it.unit,
             it.qty,
+            bonusQty,
             qtyBase,
             Math.round(it.unitCostPaisas),
-            Math.round(it.discountPaisas || 0),
+            totalDiscount,
             Math.round(it.taxPaisas || 0),
             lineNetCost
           );
