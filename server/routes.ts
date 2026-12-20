@@ -518,12 +518,22 @@ export function createApiRouter(): express.Router {
     const todayStr = getBusinessDate();
 
     let where = '1=1';
-    const params: string[] = [];
+    const params: Array<string | number> = [];
     if (q) {
-      where = '(lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
+      where = '(lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.strength) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
       const pat = `%${q}%`;
-      params.push(pat, pat, pat, pat);
+      params.push(pat, pat, pat, pat, pat);
     }
+    const requestedStatus = String(req.query.status || '').toUpperCase();
+    if (requestedStatus === 'ACTIVE' || requestedStatus === 'INACTIVE') {
+      where += ' AND m.status = ?';
+      params.push(requestedStatus);
+    }
+    const requestedLimit = Number(req.query.limit);
+    const limitSql = Number.isInteger(requestedLimit) && requestedLimit > 0
+      ? ' LIMIT ?'
+      : '';
+    if (limitSql) params.push(Math.min(requestedLimit, 100));
 
     const rows = db
       .prepare(
@@ -538,7 +548,7 @@ export function createApiRouter(): express.Router {
          LEFT JOIN manufacturers mf ON m.manufacturer_id = mf.id
          LEFT JOIN suppliers s ON m.default_supplier_id = s.id
          WHERE ${where}
-         ORDER BY m.name ASC`
+         ORDER BY m.name ASC${limitSql}`
       )
       .all(todayStr, todayStr, ...params) as Array<Record<string, unknown>>;
 

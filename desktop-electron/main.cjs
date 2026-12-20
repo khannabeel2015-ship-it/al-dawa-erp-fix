@@ -62,14 +62,19 @@ function waitForServer(timeoutMs) {
 function startLocalService() {
   const runtimeDir = path.join(`${APP_ROOT}.unpacked`, 'win7-dist');
   const serverFile = path.join(runtimeDir, 'server.cjs');
-  const nodeExe = path.join(runtimeDir, 'node.exe');
-  log(`Starting local service with standalone Node runtime: ${nodeExe}`);
+  // Reuse the Node.js runtime embedded in this Electron build. Electron 21 is
+  // the final Electron major that supports Windows 7; its embedded Node/libuv
+  // is newer than the separately bundled Node 12 runtime that triggered the
+  // observed Windows timer assertion on some machines.
+  const nodeExe = process.execPath;
+  log(`Starting local service with Electron's embedded Node runtime: ${nodeExe}`);
+  log(`Embedded runtime versions: node=${process.versions.node}, uv=${process.versions.uv}, electron=${process.versions.electron}`);
   log(`Server file: ${serverFile}`);
   if (!fs.existsSync(nodeExe) || !fs.existsSync(serverFile)) {
-    throw new Error('The bundled Windows 7 runtime or local server is missing. Please reinstall the complete application package.');
+    throw new Error('The desktop runtime or local server is missing. Please reinstall the complete application package.');
   }
   log(`App root: ${APP_ROOT}`);
-  log('Launching the bundled Node 12.22.12 service directly (no cmd.exe wrapper).');
+  log('Launching the local service through Electron Run-as-Node mode (no separate Node 12 executable).');
   const dataDir = path.join(app.getPath('userData'), 'data');
   const backupDir = path.join(app.getPath('userData'), 'backups');
   const env = Object.assign({}, process.env, {
@@ -78,7 +83,8 @@ function startLocalService() {
     ALDAWA_APP_ROOT: `${APP_ROOT}.unpacked`,
     ALDAWA_DATA_DIR: dataDir,
     ALDAWA_BACKUP_DIR: backupDir,
-    ALDAWA_SQLITE_DRIVER: 'sqljs'
+    ALDAWA_SQLITE_DRIVER: 'sqljs',
+    ELECTRON_RUN_AS_NODE: '1'
   });
 
   // Node 12.22.12 is the final official Node release line with Windows 7 support.
@@ -125,16 +131,13 @@ async function recoverLocalService(code, signal) {
   recoveryInProgress = true;
   log(`Unexpected local service exit detected (code=${code}, signal=${signal}); attempting recovery.`);
   try {
-    // Another already-running service may have won a simultaneous startup race.
-    try {
-      await waitForServer(2500);
-      usingExistingService = true;
-      log('A healthy local service is already available; reconnecting to it.');
-    } catch (_) {
-      usingExistingService = false;
-      startLocalService();
-      await waitForServer(25000);
-    }
+    // Start immediately. The data-directory lock makes this safe when an
+    // orphaned service is still running: the duplicate exits and we reconnect
+    // as soon as its health endpoint responds. Avoid a fixed 2.5-second wait.
+    usingExistingService = false;
+    startLocalService();
+    await waitForServer(25000);
+    usingExistingService = true;
     log('Local service recovery succeeded; refreshing the desktop window.');
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
   } catch (error) {
@@ -198,19 +201,15 @@ if (hasSingleInstanceLock) {
   app.whenReady().then(async () => {
     try {
       log('Desktop application starting.');
-      // Probe briefly first. The server's data-directory lock prevents a
-      // second process from opening the same database if an older service is
-      // still completing startup, avoiding a fixed 12-second delay on every
-      // normal cold launch.
-      try {
-        await waitForServer(2500);
-        usingExistingService = true;
-        log('An existing local service is healthy; reusing it.');
-      } catch (_) {
-        usingExistingService = false;
-        startLocalService();
-        await waitForServer(25000);
-      }
+      // Start immediately rather than waiting 2.5 seconds before every cold
+      // launch. The service lock prevents a duplicate from opening the database;
+      // if an orphan is still alive, this process reconnects to its health URL.
+      usingExistingService = false;
+      const startupStartedAt = Date.now();
+      startLocalService();
+      await waitForServer(25000);
+      usingExistingService = true;
+      log(`Local service ready after ${Date.now() - startupStartedAt}ms.`);
       log('Local service health check passed. Opening desktop window.');
       startupComplete = true;
       createWindow();
