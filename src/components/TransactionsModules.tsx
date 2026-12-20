@@ -70,8 +70,8 @@ function calculatePurchaseEntry(item: PurchaseEntryItem) {
   const grossPaisas = Math.round(qty * ratePaisas);
   const discountPercent = Math.min(100, Math.max(0, Number(item.discountPercent) || 0));
   const extraDiscountPercent = Math.min(100, Math.max(0, Number(item.extraDiscountPercent) || 0));
-  const firstDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round(grossPaisas * discountPercent / 100) : 0;
-  const extraDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscountPaisas) * extraDiscountPercent / 100) : 0;
+  const firstDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round(grossPaisas * (discountPercent / 100)) : 0;
+  const extraDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscountPaisas) * (extraDiscountPercent / 100)) : 0;
   const discountPaisas = firstDiscountPaisas + extraDiscountPaisas;
   const invoiceLinePaisas = Math.max(0, grossPaisas - discountPaisas);
   const receivedQty = qty + bonusQty;
