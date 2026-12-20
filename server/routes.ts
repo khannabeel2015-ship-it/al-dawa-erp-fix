@@ -2082,8 +2082,8 @@ export function createApiRouter(): express.Router {
           }
           const gross = qty * unitCost;
           if (!Number.isSafeInteger(gross)) throw new Error('Purchase line gross amount is too large.');
-          const firstDiscount = pricingMode === 'AUTO' ? Math.round(gross * discountPercent / 100) : Number(it.discountPaisas || 0);
-          const secondDiscount = pricingMode === 'AUTO' ? Math.round((gross - firstDiscount) * extraDiscountPercent / 100) : 0;
+          const firstDiscount = pricingMode === 'AUTO' ? Math.round(gross * (discountPercent / 100)) : Number(it.discountPaisas || 0);
+          const secondDiscount = pricingMode === 'AUTO' ? Math.round((gross - firstDiscount) * (extraDiscountPercent / 100)) : 0;
           const lineDiscount = firstDiscount + secondDiscount;
           if (!Number.isSafeInteger(lineDiscount) || lineDiscount < 0 || lineDiscount > gross) {
             throw new Error('Purchase line discount cannot exceed its gross amount.');
@@ -2151,8 +2151,8 @@ export function createApiRouter(): express.Router {
           if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase received base quantity is invalid.');
           const grossPaisas = Math.round(Number(it.qty) * Number(it.unitCostPaisas));
           const pricingMode = it.pricingMode || 'MANUAL';
-          const firstDiscount = pricingMode === 'AUTO' ? Math.round(grossPaisas * Number(it.discountPercent ?? 0) / 100) : Math.round(it.discountPaisas || 0);
-          const secondDiscount = pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscount) * Number(it.extraDiscountPercent ?? 0) / 100) : 0;
+          const firstDiscount = pricingMode === 'AUTO' ? Math.round(grossPaisas * (Number(it.discountPercent ?? 0) / 100)) : Math.round(it.discountPaisas || 0);
+          const secondDiscount = pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscount) * (Number(it.extraDiscountPercent ?? 0) / 100)) : 0;
           const totalDiscount = firstDiscount + secondDiscount;
           const lineNetCost = grossPaisas - totalDiscount + Math.round(it.taxPaisas || 0);
           if (!Number.isSafeInteger(lineNetCost) || lineNetCost < 0) throw new Error('Purchase net line cost is invalid.');
