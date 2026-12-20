@@ -1100,6 +1100,10 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Valid batch, adjustment type, selling unit, and whole-number positive quantity are required.' });
       return;
     }
+    const validBatchId = Number(batchId);
+    const validAdjustmentType = adjustmentType as 'ADD' | 'DEDUCT';
+    const validUnit = unit as SellingUnit;
+    const validQty = Number(qty);
 
     try {
       runInTransaction((tx) => {
@@ -1108,22 +1112,22 @@ export function createApiRouter(): express.Router {
             `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.unit2_enabled, m.unit3_enabled, m.name as med_name
              FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
           )
-          .get(batchId) as
+          .get(validBatchId) as
           | { id: number; medicine_id: number; batch_number: string; qty_base: number; box_to_strip: number; strip_to_tablet: number; unit2_enabled: number; unit3_enabled: number; med_name: string }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
-        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
+        ensureSellingUnitEnabled(validUnit, batch.unit2_enabled, batch.unit3_enabled);
 
-        const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
-        const adjustedBaseQty = qty * factor;
+        const factor = getUnitFactor(validUnit, batch.box_to_strip, batch.strip_to_tablet);
+        const adjustedBaseQty = validQty * factor;
         if (!Number.isSafeInteger(adjustedBaseQty) || adjustedBaseQty <= 0) throw new Error('Stock adjustment quantity is too large or invalid.');
-        const delta = adjustedBaseQty * (adjustmentType === 'ADD' ? 1 : -1);
+        const delta = adjustedBaseQty * (validAdjustmentType === 'ADD' ? 1 : -1);
         const settings = getSettingsMap();
         if (batch.qty_base + delta < 0 && !settings.allowNegativeStock) {
           throw new Error(`Insufficient stock in batch ${batch.batch_number}. Available: ${batch.qty_base} base units.`);
         }
 
-        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base + ? WHERE id = ?').run(delta, batchId);
+        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base + ? WHERE id = ?').run(delta, validBatchId);
         const totalAfter = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
 
         tx.prepare(
@@ -1131,11 +1135,11 @@ export function createApiRouter(): express.Router {
            VALUES (?, ?, 'ADJUSTMENT', ?, ?, 'ADJUSTMENT', ?, ?, ?, ?)`
         ).run(
           batch.medicine_id,
-          batchId,
+          validBatchId,
           delta,
           totalAfter,
           batch.batch_number,
-          reason || `Manual ${adjustmentType} (${qty} ${unit})`,
+          reason || `Manual ${validAdjustmentType} (${validQty} ${validUnit})`,
           req.user!.id,
           new Date().toISOString()
         );
@@ -1145,7 +1149,7 @@ export function createApiRouter(): express.Router {
           req.user!.username,
           'STOCK_ADJUSTMENT',
           'batch',
-          batchId,
+          validBatchId,
           `${batch.med_name} (${batch.batch_number}): ${delta > 0 ? '+' : ''}${delta} base units. Reason: ${reason || '-'}`
         );
       });
@@ -2333,6 +2337,12 @@ export function createApiRouter(): express.Router {
       return;
     }
 
+    const validSupplierId = Number(supplierId);
+    const validBatchId = Number(batchId);
+    const validUnit = unit as SellingUnit;
+    const validQty = Number(qty);
+    const validRefundReceivedPaisas = Number(refundReceivedPaisas ?? 0);
+
     try {
       const returnNo = runInTransaction((tx) => {
         const batch = tx
@@ -2340,7 +2350,7 @@ export function createApiRouter(): express.Router {
             `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.name as med_name
              FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
           )
-          .get(batchId) as
+          .get(validBatchId) as
           | {
               id: number;
               medicine_id: number;
@@ -2357,24 +2367,24 @@ export function createApiRouter(): express.Router {
             }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
-        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
+        ensureSellingUnitEnabled(validUnit, batch.unit2_enabled, batch.unit3_enabled);
 
         // The current return form identifies a batch, not an individual purchase line.
         // If the same batch was sourced from multiple suppliers, block the return
         // rather than crediting the wrong supplier's account.
         const batchSuppliers = tx.prepare(
           'SELECT DISTINCT p.supplier_id FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id WHERE pi.batch_id = ?'
-        ).all(batchId) as Array<{ supplier_id: number }>;
+        ).all(validBatchId) as Array<{ supplier_id: number }>;
         if (batchSuppliers.length > 1) {
           throw new Error(`Batch ${batch.batch_number} was purchased from multiple suppliers. Select a batch with a single supplier; no stock or supplier balance was changed.`);
         }
         const originalSupplierId = batchSuppliers[0]?.supplier_id ?? batch.supplier_id;
-        if (originalSupplierId != null && Number(originalSupplierId) !== supplierId) {
+        if (originalSupplierId != null && Number(originalSupplierId) !== validSupplierId) {
           throw new Error(`Batch ${batch.batch_number} belongs to a different supplier. Select the supplier recorded on the original purchase.`);
         }
 
-        const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
-        const qtyBase = qty * factor;
+        const factor = getUnitFactor(validUnit, batch.box_to_strip, batch.strip_to_tablet);
+        const qtyBase = validQty * factor;
         if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase return base quantity is invalid.');
         if (qtyBase > batch.qty_base) {
           throw new Error(`Cannot return ${qtyBase} base units; batch ${batch.batch_number} only has ${batch.qty_base}.`);
@@ -2386,34 +2396,34 @@ export function createApiRouter(): express.Router {
         const rNo = `PRET-${todayStr.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
 
         const totalPaisas = Math.round((qtyBase * batch.cost_per_base_x100) / 100);
-        const cashRefund = Math.min(totalPaisas, Math.max(0, Math.round(refundReceivedPaisas || 0)));
+        const cashRefund = Math.min(totalPaisas, Math.max(0, validRefundReceivedPaisas));
 
         const prRes = tx
           .prepare(
             `INSERT INTO purchase_returns (return_no, purchase_id, supplier_id, return_date, total_paisas, refund_received_paisas, reason, user_id, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(rNo, batch.purchase_id, supplierId, todayStr, totalPaisas, cashRefund, reason || 'Return to supplier', req.user!.id, nowIso);
+          .run(rNo, batch.purchase_id, validSupplierId, todayStr, totalPaisas, cashRefund, reason || 'Return to supplier', req.user!.id, nowIso);
         const prId = Number(prRes.lastInsertRowid);
 
         tx.prepare(
           `INSERT INTO purchase_return_items (purchase_return_id, medicine_id, batch_id, unit, qty, qty_base, unit_cost_paisas, line_total_paisas)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(prId, batch.medicine_id, batchId, unit, qty, qtyBase, Math.round(totalPaisas / qty), totalPaisas);
+        ).run(prId, batch.medicine_id, validBatchId, validUnit, validQty, qtyBase, Math.round(totalPaisas / qty), totalPaisas);
 
-        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base - ? WHERE id = ?').run(qtyBase, batchId);
+        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base - ? WHERE id = ?').run(qtyBase, validBatchId);
         const medBal = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
 
         tx.prepare(
           `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
            VALUES (?, ?, 'PURCHASE_RETURN', ?, ?, 'PURCHASE_RETURN', ?, ?, ?, ?)`
-        ).run(batch.medicine_id, batchId, -qtyBase, medBal, rNo, `Returned ${qty} ${unit} (${batch.batch_number}) to supplier`, req.user!.id, nowIso);
+        ).run(batch.medicine_id, batchId, -qtyBase, medBal, rNo, `Returned ${validQty} ${validUnit} (${batch.batch_number}) to supplier`, req.user!.id, nowIso);
 
         // Debit supplier payable (reduces what we owe)
         tx.prepare(
           `INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
            VALUES (?, ?, 'RETURN_DEBIT', ?, 0, 'PURCHASE_RETURN', ?, ?, ?, ?)`
-        ).run(`SUP-${rNo}`, supplierId, totalPaisas, rNo, `Purchase return ${rNo} (${batch.med_name})`, req.user!.id, nowIso);
+        ).run(`SUP-${rNo}`, validSupplierId, totalPaisas, rNo, `Purchase return ${rNo} (${batch.med_name})`, req.user!.id, nowIso);
 
         if (cashRefund > 0) {
           tx.prepare(
