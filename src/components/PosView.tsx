@@ -243,13 +243,16 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     let matches = medicines;
     let exactBarcode = matches.find((m) => m.barcode === q);
     if (!exactBarcode) {
+      const requestId = ++medicineSearchRequest.current;
       matches = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=35&q=${encodeURIComponent(q)}`);
       exactBarcode = matches.find((m) => m.barcode === q);
-      setMedicines((current) => {
-        const byId = new Map(current.map((m) => [m.id, m]));
-        matches.forEach((m) => byId.set(m.id, m));
-        return Array.from(byId.values()).slice(0, 70);
-      });
+      if (requestId === medicineSearchRequest.current) {
+        setMedicines((current) => {
+          const byId = new Map(current.map((m) => [m.id, m]));
+          matches.forEach((m) => byId.set(m.id, m));
+          return Array.from(byId.values()).slice(0, 70);
+        });
+      }
     }
     if (exactBarcode) {
       const validUnits = getEnabledUnits(exactBarcode);
