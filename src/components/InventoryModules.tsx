@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Download, Plus, Search, Upload, Edit2, Trash2, ChevronDown } from 'lucide-react';
+import { Download, Plus, Search, Upload, Edit2, Trash2, ChevronDown, CheckCircle2 } from 'lucide-react';
 import { apiFetch, downloadCsv, formatPkr, formatMedicineStock, getEnabledUnits, getUnitLabel, toPaisas, getBusinessDateString, addDaysToDateString } from '../lib/api';
 import type {
   AppSettings,
@@ -310,6 +310,20 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     }
   };
 
+  const handleActivatePricedInactive = async () => {
+    setErr('');
+    setMsg('');
+    try {
+      const result = await apiFetch<{ activated: number; skippedNoRetailPrice: number }>('/api/medicines/activate-priced-inactive', {
+        method: 'POST',
+      });
+      setMsg(`${result.activated} inactive medicines activated. ${result.skippedNoRetailPrice} skipped because their retail price is missing.`);
+      await loadData();
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
   const handleDeleteMed = async (m: Medicine) => {
     setErr('');
     try {
@@ -471,6 +485,14 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     });
   }, [medicines, query, mode, stockTab, stockFilter]);
 
+  const inactiveMedicineCount = medicines.filter((m) => m.status === 'INACTIVE').length;
+  const pricedInactiveMedicineCount = medicines.filter((m) => {
+    if (m.status !== 'INACTIVE') return false;
+    if (m.unit3Enabled !== false) return m.boxPricePaisas > 0;
+    if (m.unit2Enabled !== false) return m.stripPricePaisas > 0;
+    return m.tabletPricePaisas > 0;
+  }).length;
+
   const todayStr = getBusinessDateString();
   const horizon30 = addDaysToDateString(todayStr, 30);
   const horizon60 = addDaysToDateString(todayStr, 60);
@@ -551,6 +573,23 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                 />
               </div>
 
+              {mode === 'stock' && inactiveMedicineCount > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-[#64748B]">
+                    {inactiveMedicineCount} inactive · {pricedInactiveMedicineCount} with retail prices
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleActivatePricedInactive()}
+                    disabled={pricedInactiveMedicineCount === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#16803D] hover:bg-[#126B33] disabled:opacity-50 disabled:cursor-not-allowed rounded cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Activate priced medicines
+                  </button>
+                </div>
+              )}
+
               {mode === 'stock' && (
                 <div className="flex items-center gap-1 p-1 bg-[#F3F5F9] rounded border border-[#E2E8F0]">
                   {(['ALL', 'LOW', 'OUT'] as const).map((f) => (
@@ -617,6 +656,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                       <td className="px-4 py-2.5">
                         <div className="font-semibold text-[#172B4D]">
                           {m.name} {m.strength && !m.name.includes(m.strength) ? `(${m.strength})` : ''}
+                          {m.status === 'INACTIVE' && <span className="ml-2 inline-flex rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">INACTIVE</span>}
                         </div>
                         <div className="text-[11px] text-[#64748B]">
                           {m.genericName} · {m.dosageForm || 'Tablet'} · {m.categoryName}
