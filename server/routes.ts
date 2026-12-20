@@ -2163,7 +2163,11 @@ export function createApiRouter(): express.Router {
           });
           const totalDiscount = amounts.discountPaisas;
           const lineNetCost = amounts.lineTotalPaisas;
-          const costPerBaseX100 = Math.round((lineNetCost * 100) / qtyBase);
+          const costPerBaseX100 = Math.round((lineNetCost / qtyBase) * 100);
+          const purchaseCostPerBoxPaisas = Math.round((lineNetCost / qtyBase) * med.box_to_strip * med.strip_to_tablet);
+          if (!Number.isSafeInteger(costPerBaseX100) || !Number.isSafeInteger(purchaseCostPerBoxPaisas)) {
+            throw new Error('Calculated stock purchase cost is too large.');
+          }
 
           // Create or add to batch (never overwrite historical unrelated batches)
           const existingBatch = tx
@@ -2199,7 +2203,7 @@ export function createApiRouter(): express.Router {
                 it.batchNumber.trim(),
                 it.mfgDate || '',
                 it.expiryDate,
-                Math.round(it.unitCostPaisas),
+                purchaseCostPerBoxPaisas,
                 costPerBaseX100,
                 qtyBase,
                 qtyBase,
