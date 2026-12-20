@@ -459,8 +459,13 @@ export function createDatabaseBackup(
     if (cachedSqlJs) {
       const checkDb = new SqlJsDbAdapter(cachedSqlJs, null, new Uint8Array(bytes));
       try {
-        const row = checkDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
-        integrityStatus = row?.integrity_check === 'ok' ? 'VERIFIED' : String(row?.integrity_check || 'UNKNOWN');
+        // Automatic post-sale/daily snapshots use SQLite's bounded quick check
+        // to avoid a full database scan on the POS response path. Manual backups
+        // retain the exhaustive integrity check for operator-requested verification.
+        const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
+        const row = checkDb.prepare(pragma).get() as { integrity_check?: string; quick_check?: string } | undefined;
+        const checkResult = row?.integrity_check || row?.quick_check;
+        integrityStatus = checkResult === 'ok' ? 'VERIFIED' : String(checkResult || 'UNKNOWN');
       } finally {
         checkDb.close();
       }
@@ -472,8 +477,10 @@ export function createDatabaseBackup(
     if (nodeSqlite) {
       const checkDb = new nodeSqlite.DatabaseSync(filePath);
       try {
-        const row = checkDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string } | undefined;
-        integrityStatus = row?.integrity_check === 'ok' ? 'VERIFIED' : String(row?.integrity_check || 'UNKNOWN');
+        const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
+        const row = checkDb.prepare(pragma).get() as { integrity_check?: string; quick_check?: string } | undefined;
+        const checkResult = row?.integrity_check || row?.quick_check;
+        integrityStatus = checkResult === 'ok' ? 'VERIFIED' : String(checkResult || 'UNKNOWN');
       } finally {
         checkDb.close();
       }
