@@ -1005,91 +1005,103 @@ export function TransactionsModules({
                     + Add Line
                   </button>
                 </div>
-                {purItems.map((it, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-[#F3F5F9] p-2 rounded border border-[#E2E8F0]">
-                    <select
-                      value={it.medicineId}
-                      onChange={(e) => {
-                        const med = medicines.find((m) => m.id === Number(e.target.value));
-                        if (med) {
-                          const defaults = createPurchaseEntryItem(med, getEnabledUnits(med).slice(-1)[0]);
-                          updatePurchaseItem(idx, {
-                            ...defaults,
-                            medicineId: e.target.value,
-                            batchNumber: it.batchNumber,
-                            expiryDate: it.expiryDate,
-                            qty: it.qty,
-                          });
-                        }
-                      }}
-                      className="col-span-3 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                    >
-                      {medicines.map((m) => (
-                        <option key={m.id} value={m.id}>{m.name}</option>
-                      ))}
-                    </select>
-                    <input
-                      placeholder="Batch #"
-                      value={it.batchNumber}
-                      onChange={(e) => {
-                        const next = [...purItems];
-                        next[idx].batchNumber = e.target.value;
-                        setPurItems(next);
-                      }}
-                      className="col-span-2 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
-                      required
-                    />
-                    <input
-                      type="date"
-                      value={it.expiryDate}
-                      onChange={(e) => {
-                        const next = [...purItems];
-                        next[idx].expiryDate = e.target.value;
-                        setPurItems(next);
-                      }}
-                      className="col-span-2 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
-                      required
-                    />
-                    <select
-                      value={it.unit}
-                      onChange={(e) => {
-                        const unit = e.target.value as SellingUnit;
-                        const med = medicines.find((m) => String(m.id) === it.medicineId) || medicines[0];
-                        if (med) {
-                          const defaults = createPurchaseEntryItem(med, unit);
-                          updatePurchaseItem(idx, { unit, tpRupees: defaults.tpRupees, manualCostRupees: defaults.manualCostRupees });
-                        }
-                      }}
-                      className="col-span-2 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                    >
-                      {getEnabledUnits(medicines.find((m) => String(m.id) === it.medicineId) || medicines[0]).map((u) => <option key={u} value={u}>{getUnitLabel(medicines.find((m) => String(m.id) === it.medicineId) || medicines[0], u)}</option>)}
-                    </select>
-                    <input
-                      type="number"
-                      min={1}
-                      value={it.qty}
-                      onChange={(e) => {
-                        const next = [...purItems];
-                        next[idx].qty = e.target.value;
-                        setPurItems(next);
-                      }}
-                      className="col-span-1 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
-                      required
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={it.unitCostRupees}
-                      onChange={(e) => {
-                        const next = [...purItems];
-                        next[idx].unitCostRupees = e.target.value;
-                        setPurItems(next);
-                      }}
-                      className="col-span-2 px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white"
-                      required
-                    />
-                  </div>
-                ))}
+                {purItems.map((it, idx) => {
+                  const med = medicines.find((m) => String(m.id) === it.medicineId) || medicines[0];
+                  const totals = calculatePurchaseEntry(it);
+                  const manualDefault = (() => {
+                    const first = Math.min(100, Math.max(0, Number(it.discountPercent) || 0));
+                    const extra = Math.min(100, Math.max(0, Number(it.extraDiscountPercent) || 0));
+                    return (Number(it.tpRupees || 0) * (1 - first / 100) * (1 - extra / 100)).toFixed(2);
+                  })();
+                  return (
+                    <div key={idx} className="bg-[#F3F5F9] p-3 rounded border border-[#E2E8F0] space-y-2">
+                      <div className="grid grid-cols-12 gap-2 items-end">
+                        <label className="col-span-4 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Medicine</span>
+                          <select
+                            value={it.medicineId}
+                            onChange={(e) => {
+                              const selected = medicines.find((m) => m.id === Number(e.target.value));
+                              if (selected) {
+                                const defaults = createPurchaseEntryItem(selected, getEnabledUnits(selected).slice(-1)[0]);
+                                updatePurchaseItem(idx, { ...defaults, medicineId: e.target.value, batchNumber: it.batchNumber, expiryDate: it.expiryDate, qty: it.qty });
+                              }
+                            }}
+                            className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                          >
+                            {medicines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                          </select>
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Batch #</span>
+                          <input value={it.batchNumber} onChange={(e) => updatePurchaseItem(idx, { batchNumber: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Expiry</span>
+                          <input type="date" value={it.expiryDate} onChange={(e) => updatePurchaseItem(idx, { expiryDate: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Purchase unit</span>
+                          <select
+                            value={it.unit}
+                            onChange={(e) => {
+                              const unit = e.target.value as SellingUnit;
+                              if (med) {
+                                const defaults = createPurchaseEntryItem(med, unit);
+                                updatePurchaseItem(idx, { unit, tpRupees: defaults.tpRupees, manualCostRupees: defaults.manualCostRupees });
+                              }
+                            }}
+                            className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                          >
+                            {(med ? getEnabledUnits(med) : ['TABLET' as SellingUnit]).map((u) => <option key={u} value={u}>{med ? getUnitLabel(med, u) : u}</option>)}
+                          </select>
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Paid qty</span>
+                          <input type="number" min={1} step={1} value={it.qty} onChange={(e) => updatePurchaseItem(idx, { qty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-12 gap-2 items-end">
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'TP / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
+                          <input type="number" min={0} step="0.01" value={it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees} onChange={(e) => updatePurchaseItem(idx, it.pricingMode === 'AUTO' ? { tpRupees: e.target.value } : { manualCostRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">TP discount %</span>
+                          <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.discountPercent} onChange={(e) => updatePurchaseItem(idx, { discountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Extra disc. %</span>
+                          <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.extraDiscountPercent} onChange={(e) => updatePurchaseItem(idx, { extraDiscountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Bonus qty</span>
+                          <input type="number" min={0} step={1} value={it.bonusQty} onChange={(e) => updatePurchaseItem(idx, { bonusQty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
+                        </label>
+                        <label className="col-span-3 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Price calculation</span>
+                          <select
+                            value={it.pricingMode}
+                            onChange={(e) => updatePurchaseItem(idx, e.target.value === 'MANUAL' ? { pricingMode: 'MANUAL', manualCostRupees: manualDefault } : { pricingMode: 'AUTO' })}
+                            className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                          >
+                            <option value="AUTO">Auto from TP</option>
+                            <option value="MANUAL">Enter manually</option>
+                          </select>
+                        </label>
+                        <div className="col-span-1 flex justify-end">
+                          <button type="button" title="Remove item" disabled={purItems.length <= 1} onClick={() => setPurItems((current) => current.filter((_, i) => i !== idx))} className="px-2 py-1.5 text-red-600 border border-red-200 rounded disabled:opacity-30">×</button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-2 text-[10px] text-[#475569] border-t border-[#D8E0EA] pt-2">
+                        <span>Discount: <strong>{formatPkr(totals.discountPaisas)}</strong></span>
+                        <span>Invoice line: <strong>{formatPkr(totals.invoiceLinePaisas)}</strong></span>
+                        <span>Stock received: <strong>{totals.receivedQty}</strong> {med ? getUnitLabel(med, it.unit) : it.unit}</span>
+                        <span>Effective stock cost/unit: <strong>{formatPkr(totals.effectiveUnitCostPaisas)}</strong></span>
+                      </div>
+                    </div>
+                  );
+                })}}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#E2E8F0]">
