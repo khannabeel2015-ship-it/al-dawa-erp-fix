@@ -2355,7 +2355,8 @@ export function createApiRouter(): express.Router {
         ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
 
         const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
-        const qtyBase = Math.round(qty * factor);
+        const qtyBase = qty * factor;
+        if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase return base quantity is invalid.');
         if (qtyBase > batch.qty_base) {
           throw new Error(`Cannot return ${qtyBase} base units; batch ${batch.batch_number} only has ${batch.qty_base}.`);
         }
