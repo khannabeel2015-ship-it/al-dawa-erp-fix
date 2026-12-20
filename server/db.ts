@@ -1137,13 +1137,6 @@ const MIGRATIONS: Migration[] = [
     `,
   },
   {
-    version: 9,
-    name: 'track_free_bonus_quantity_on_purchase_items',
-    sql: `
-      ALTER TABLE purchase_items ADD COLUMN bonus_qty INTEGER NOT NULL DEFAULT 0;
-    `,
-  },
-  {
     version: 8,
     name: 'track_item_tax_for_accurate_sale_returns',
     sql: `
@@ -1170,7 +1163,14 @@ const MIGRATIONS: Migration[] = [
       ), 0)
       WHERE id = (SELECT MAX(si3.id) FROM sale_items si3 WHERE si3.sale_id = sale_items.sale_id);
     `,
-  }
+  },
+  {
+    version: 9,
+    name: 'track_free_bonus_quantity_on_purchase_items',
+    sql: `
+      ALTER TABLE purchase_items ADD COLUMN bonus_qty INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function runMigrations(db: DbLike): void {
