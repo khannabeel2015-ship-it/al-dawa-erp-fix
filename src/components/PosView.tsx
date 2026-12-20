@@ -237,9 +237,20 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     setQtyInput('1');
   };
 
-  const handleBarcodeOrEnter = () => {
+  const handleBarcodeOrEnter = async () => {
     const q = medQuery.trim();
-    const exactBarcode = medicines.find((m) => m.barcode === q);
+    if (!q) return;
+    let matches = medicines;
+    let exactBarcode = matches.find((m) => m.barcode === q);
+    if (!exactBarcode) {
+      matches = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=35&q=${encodeURIComponent(q)}`);
+      exactBarcode = matches.find((m) => m.barcode === q);
+      setMedicines((current) => {
+        const byId = new Map(current.map((m) => [m.id, m]));
+        matches.forEach((m) => byId.set(m.id, m));
+        return Array.from(byId.values()).slice(0, 70);
+      });
+    }
     if (exactBarcode) {
       const validUnits = getEnabledUnits(exactBarcode);
       const unit = validUnits.includes(selectedUnit) ? selectedUnit : validUnits[0];
@@ -249,10 +260,13 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       setMedQuery('');
       return;
     }
-    if (selectedMed) {
-      const validUnits = getEnabledUnits(selectedMed);
-      const unit = validUnits.includes(selectedUnit) ? selectedUnit : validUnits[0];
-      addMedicineToCart(selectedMed, unit, parseInt(qtyInput, 10) || 1);
+    const chosen = selectedMed && matches.some((m) => m.id === selectedMed.id)
+      ? selectedMed
+      : matches[0];
+    if (chosen) {
+      setSelectedMed(chosen);
+      const units = getEnabledUnits(chosen);
+      setSelectedUnit(units.includes(selectedUnit) ? selectedUnit : units[0]);
     }
   };
 
@@ -527,8 +541,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       setSelectedMed(filteredMedicines[prevIdx]);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (medicines.some((m) => m.barcode === medQuery.trim())) {
-        handleBarcodeOrEnter();
+      if (medQuery.trim()) {
+        void handleBarcodeOrEnter();
       } else if (filteredMedicines.length > 0) {
         const chosen = selectedMed && filteredMedicines.some((m) => m.id === selectedMed.id) ? selectedMed : filteredMedicines[0];
         setSelectedMed(chosen);
