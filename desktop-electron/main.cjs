@@ -131,16 +131,13 @@ async function recoverLocalService(code, signal) {
   recoveryInProgress = true;
   log(`Unexpected local service exit detected (code=${code}, signal=${signal}); attempting recovery.`);
   try {
-    // Another already-running service may have won a simultaneous startup race.
-    try {
-      await waitForServer(2500);
-      usingExistingService = true;
-      log('A healthy local service is already available; reconnecting to it.');
-    } catch (_) {
-      usingExistingService = false;
-      startLocalService();
-      await waitForServer(25000);
-    }
+    // Start immediately. The data-directory lock makes this safe when an
+    // orphaned service is still running: the duplicate exits and we reconnect
+    // as soon as its health endpoint responds. Avoid a fixed 2.5-second wait.
+    usingExistingService = false;
+    startLocalService();
+    await waitForServer(25000);
+    usingExistingService = true;
     log('Local service recovery succeeded; refreshing the desktop window.');
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
   } catch (error) {
@@ -204,19 +201,15 @@ if (hasSingleInstanceLock) {
   app.whenReady().then(async () => {
     try {
       log('Desktop application starting.');
-      // Probe briefly first. The server's data-directory lock prevents a
-      // second process from opening the same database if an older service is
-      // still completing startup, avoiding a fixed 12-second delay on every
-      // normal cold launch.
-      try {
-        await waitForServer(2500);
-        usingExistingService = true;
-        log('An existing local service is healthy; reusing it.');
-      } catch (_) {
-        usingExistingService = false;
-        startLocalService();
-        await waitForServer(25000);
-      }
+      // Start immediately rather than waiting 2.5 seconds before every cold
+      // launch. The service lock prevents a duplicate from opening the database;
+      // if an orphan is still alive, this process reconnects to its health URL.
+      usingExistingService = false;
+      const startupStartedAt = Date.now();
+      startLocalService();
+      await waitForServer(25000);
+      usingExistingService = true;
+      log(`Local service ready after ${Date.now() - startupStartedAt}ms.`);
       log('Local service health check passed. Opening desktop window.');
       startupComplete = true;
       createWindow();
