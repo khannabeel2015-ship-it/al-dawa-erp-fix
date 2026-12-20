@@ -154,6 +154,18 @@ export function recoverDatabaseFile(filePath: string, SQL: SqlJsStatic): void {
   }
 }
 
+export function installDatabaseSnapshot(sourcePath: string, destinationPath: string): void {
+  const tempPath = `${destinationPath}.tmp`;
+  fs.copyFileSync(sourcePath, tempPath);
+  const fd = fs.openSync(tempPath, 'r+');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  replaceDatabaseFile(tempPath, destinationPath);
+}
+
 export function replaceDatabaseFile(tempPath: string, filePath: string): void {
   try {
     fs.renameSync(tempPath, filePath);
@@ -583,7 +595,7 @@ export function restoreDatabaseFromFile(sourcePath: string, restoredBy: string):
       if (fs.existsSync(sideFile)) fs.unlinkSync(sideFile);
     }
 
-    fs.copyFileSync(sourcePath, DB_PATH);
+    installDatabaseSnapshot(sourcePath, DB_PATH);
     dbInstance = new SqlJsDbAdapter(cachedSqlJs, DB_PATH);
     activeDriver = 'sql.js';
     runMigrations(dbInstance);
