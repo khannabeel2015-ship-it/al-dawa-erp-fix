@@ -378,25 +378,16 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     }
   };
 
-  // Master Prompt POS Keyboard Shortcuts:
+  // POS shortcuts:
   // F2 New Sale | F3 Medicine Search | F4 Customer | F5 Complete | F6 Complete & Print
-  // F7 Hold | F8 Payment | F9 Print Last Bill | Alt+5 Add Selected Medicine | Ctrl+F Medicine Search
+  // F7 Hold | F8 Payment | F9 Print Last Bill | Ctrl+F Medicine Search
+  // Shift+Enter Add Selected Medicine (when medicine search is focused)
   // Alt+1/2/3 Tablet/Strip/Box | + / - qty | Delete remove line | Esc close modals & restore focus
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F2') {
         e.preventDefault();
         handleResetSale();
-        return;
-      }
-      if (e.altKey && e.key === '5') {
-        e.preventDefault();
-        if (selectedMed) {
-          const units = getEnabledUnits(selectedMed);
-          addMedicineToCart(selectedMed, units.includes(selectedUnit) ? selectedUnit : units[0], parseInt(qtyInput, 10) || 1);
-        } else {
-          medSearchRef.current?.focus();
-        }
         return;
       }
       if (e.key === 'F3' || (e.ctrlKey && e.key.toLowerCase() === 'f')) {
@@ -495,7 +486,14 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   });
 
   const handleMedSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'Enter' && e.shiftKey) {
+      e.preventDefault();
+      if (selectedMed) {
+        const units = getEnabledUnits(selectedMed);
+        const unit = units.includes(selectedUnit) ? selectedUnit : units[0];
+        addMedicineToCart(selectedMed, unit, parseInt(qtyInput, 10) || 1);
+      }
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (filteredMedicines.length === 0) return;
       const curIdx = filteredMedicines.findIndex((m) => m.id === selectedMed?.id);
@@ -528,7 +526,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
           <span><strong className="font-mono text-[#172B4D]">F2</strong> New Sale</span>
           <span><strong className="font-mono text-[#172B4D]">F3</strong> Search</span>
           <span><strong className="font-mono text-[#172B4D]">F4</strong> Customer</span>
-          <span><strong className="font-mono text-[#172B4D]">Alt+5</strong> Add to Cart</span>
+          <span><strong className="font-mono text-[#172B4D]">Shift+Enter</strong> Add to Cart</span>
           <span><strong className="font-mono text-[#172B4D]">Alt+1/2/3</strong> Tab/Strip/Box</span>
           <span><strong className="font-mono text-[#172B4D]">F5</strong> Complete</span>
           <span><strong className="font-mono text-[#172B4D]">F6</strong> Save &amp; Print</span>
@@ -579,7 +577,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 value={medQuery}
                 onChange={(e) => setMedQuery(e.target.value)}
                 onKeyDown={handleMedSearchKeyDown}
-                placeholder="Type medicine, generic, or scan barcode (F3) · Enter select · Alt+5 add"
+                placeholder="Type medicine, generic, or scan barcode (F3) · Enter select · Shift+Enter add"
                 className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E8F0] rounded bg-white text-[#172B4D] focus:outline-none focus:border-[#3978D5]"
                 autoFocus
               />
@@ -685,7 +683,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   }}
                   className="flex-1 py-2 px-3 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded transition-colors cursor-pointer"
                 >
-                  Add {selectedUnit.toLowerCase()} to Cart (Alt+5)
+                  Add {selectedUnit.toLowerCase()} to Cart (Shift+Enter)
                 </button>
               </div>
             </div>
@@ -738,7 +736,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 {cart.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-16 text-center text-[#64748B]">
-                      Scan a barcode or use ↑↓ + Enter to select, then Alt+5 to add.
+                      Scan a barcode or use ↑↓ + Enter to select, then Shift+Enter to add.
                     </td>
                   </tr>
                 ) : (
