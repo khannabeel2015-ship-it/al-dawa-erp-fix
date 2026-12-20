@@ -69,7 +69,7 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
                 type="button"
                 onClick={() => setPreset(p)}
                 className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                  preset === p ? 'bg-white text-[#172B4D] shadow-xs border border-[#E2E8F0]' : 'text-[#64748B] hover:text-[#172B4D]'
+                  preset === p ? 'bg-white text-[#172B4D] shadow-sm border border-[#E2E8F0]' : 'text-[#64748B] hover:text-[#172B4D]'
                 }`}
               >
                 {p === 'today' ? 'Today' : p === 'yesterday' ? 'Yesterday' : p === 'week' ? 'This Week' : p === 'month' ? 'This Month' : 'Custom'}
