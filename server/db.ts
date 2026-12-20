@@ -1137,6 +1137,13 @@ const MIGRATIONS: Migration[] = [
     `,
   },
   {
+    version: 9,
+    name: 'track_free_bonus_quantity_on_purchase_items',
+    sql: `
+      ALTER TABLE purchase_items ADD COLUMN bonus_qty INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
     version: 8,
     name: 'track_item_tax_for_accurate_sale_returns',
     sql: `
