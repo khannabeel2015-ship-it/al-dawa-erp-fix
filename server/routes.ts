@@ -530,7 +530,7 @@ export function createApiRouter(): express.Router {
       params.push(...ids);
     }
     if (q) {
-      where = '(lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.strength) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
+      where += ' AND (lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.strength) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
       const pat = `%${q}%`;
       params.push(pat, pat, pat, pat, pat);
     }
