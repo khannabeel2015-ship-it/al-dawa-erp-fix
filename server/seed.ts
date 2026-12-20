@@ -25,21 +25,33 @@ export function seedIfEmpty(): void {
   runInTransaction((tx) => {
     const nowIso = new Date().toISOString();
 
-    const adminRole = tx.prepare(
-      'INSERT INTO roles (name, description, permissions_json) VALUES (?, ?, ?)'
+    // Seeding must also recover databases where roles were created before a
+    // previous first-run setup stopped before creating any users.
+    tx.prepare(
+      'INSERT OR IGNORE INTO roles (name, description, permissions_json) VALUES (?, ?, ?)'
     ).run('Administrator', 'Full system access', JSON.stringify(ALL_PERMISSIONS));
 
-    const cashierRole = tx.prepare(
-      'INSERT INTO roles (name, description, permissions_json) VALUES (?, ?, ?)'
+    tx.prepare(
+      'INSERT OR IGNORE INTO roles (name, description, permissions_json) VALUES (?, ?, ?)'
     ).run('Cashier', 'Counter POS access', JSON.stringify(CASHIER_PERMISSIONS));
 
-    tx.prepare(
-      'INSERT INTO users (username, full_name, password_hash, role_id, active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
-    ).run('admin', 'Administrator', hashPassword('admin123'), Number(adminRole.lastInsertRowid), nowIso);
+    const adminRole = tx.prepare(
+      'SELECT id FROM roles WHERE name = ?'
+    ).get('Administrator') as { id: number } | undefined;
+    const cashierRole = tx.prepare(
+      'SELECT id FROM roles WHERE name = ?'
+    ).get('Cashier') as { id: number } | undefined;
+    if (!adminRole || !cashierRole) {
+      throw new Error('Could not initialize the required Administrator and Cashier roles.');
+    }
 
     tx.prepare(
       'INSERT INTO users (username, full_name, password_hash, role_id, active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
-    ).run('cashier', 'Cashier', hashPassword('cashier123'), Number(cashierRole.lastInsertRowid), nowIso);
+    ).run('admin', 'Administrator', hashPassword('admin123'), Number(adminRole.id), nowIso);
+
+    tx.prepare(
+      'INSERT INTO users (username, full_name, password_hash, role_id, active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
+    ).run('cashier', 'Cashier', hashPassword('cashier123'), Number(cashierRole.id), nowIso);
 
     const defaults: Record<string, string> = {
       pharmacyName: 'AL-DAWA MEDICOS',
@@ -78,11 +90,14 @@ export function seedIfEmpty(): void {
        VALUES (?, ?, ?, 0, 0, ?, 1, ?)`
     ).run('Walk-in Customer', '', '', '', nowIso);
 
+    const adminUser = tx.prepare(
+      'SELECT id FROM users WHERE username = ?'
+    ).get('admin') as { id: number };
     tx.prepare(
       `INSERT INTO audit_logs
        (user_id, username, action, entity_type, entity_id, details, created_at)
-       VALUES (1, 'admin', 'SYSTEM_INIT', 'database', 'v1',
+       VALUES (?, 'admin', 'SYSTEM_INIT', 'database', 'v1',
        'Initialized a clean Al-Dawa Medicos database; no demo business records were added', ?)`
-    ).run(nowIso);
+    ).run(Number(adminUser.id), nowIso);
   });
 }

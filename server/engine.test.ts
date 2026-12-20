@@ -1,13 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import initSqlJs from 'sql.js';
+import { createDailyBackupIfNeeded, recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
 import {
+  DB_PATH,
   getActiveSqliteDriver,
+  getDatabaseHealth,
   getDb,
   initDb,
   resetDbInstanceForTesting,
   runInTransaction,
+  runMigrations,
 } from './db.ts';
 import { seedIfEmpty } from './seed.ts';
+import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
 
 function verifyCleanFirstRun(): void {
   const db = getDb();
@@ -66,8 +75,257 @@ test('Windows 7 sql.js driver starts clean and transaction rollback works', asyn
     if (userCount === 0) seedIfEmpty();
     verifyCleanFirstRun();
     verifyRollback();
+
+    // Verify a committed Windows 7/sql.js write survives a full service restart.
+    const marker = `sqljs-reopen-${Date.now()}`;
+    runInTransaction((tx) => {
+      tx.prepare(
+        `INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, details, created_at)
+         VALUES (1, 'admin', 'TEST_PERSISTENCE', 'test', ?, 'persistence smoke test', ?)`
+      ).run(marker, new Date().toISOString());
+    });
+    const health = getDatabaseHealth();
+    assert.equal(health.ok, true);
+    assert.equal(health.driver, 'sql.js');
+    assert.equal(health.databaseFileExists, true);
+    assert.ok(health.databaseFileSizeBytes > 0);
+    assert.ok(health.lastSuccessfulPersistAt);
+    assert.ok(fs.existsSync(DB_PATH));
+
+    resetDbInstanceForTesting();
+    await initDb();
+    const reopened = getDb().prepare(
+      'SELECT details FROM audit_logs WHERE entity_id = ?'
+    ).get(marker) as { details: string } | undefined;
+    assert.equal(reopened?.details, 'persistence smoke test');
+    getDb().prepare('DELETE FROM audit_logs WHERE entity_id = ?').run(marker);
   } finally {
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
+  }
+});
+
+test('Windows-style database replacement safely replaces an existing SQLite file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-replace-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  const originalRename = fs.renameSync;
+
+  try {
+    fs.writeFileSync(database, 'old-valid-database');
+    fs.writeFileSync(temp, 'new-valid-database');
+
+    // Simulate Windows refusing POSIX-style rename-over-existing-file.
+    fs.renameSync = ((source: fs.PathLike, destination: fs.PathLike) => {
+      if (String(source) === temp && String(destination) === database && fs.existsSync(database)) {
+        const error = new Error('Windows cannot replace an existing file with rename') as NodeJS.ErrnoException;
+        error.code = 'EPERM';
+        throw error;
+      }
+      return originalRename(source, destination);
+    }) as typeof fs.renameSync;
+
+    replaceDatabaseFile(temp, database);
+    assert.equal(fs.readFileSync(database, 'utf8'), 'new-valid-database');
+    assert.equal(fs.existsSync(`${database}.previous`), false);
+    assert.equal(fs.existsSync(temp), false);
+  } finally {
+    fs.renameSync = originalRename;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Failed Windows-style database replacement restores the previous database', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-rollback-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  const originalRename = fs.renameSync;
+
+  try {
+    fs.writeFileSync(database, 'old-valid-database');
+    fs.writeFileSync(temp, 'new-database-that-cannot-be-installed');
+
+    fs.renameSync = ((source: fs.PathLike, destination: fs.PathLike) => {
+      if (String(source) === temp && String(destination) === database) {
+        const error = new Error('Simulated Windows file replacement failure') as NodeJS.ErrnoException;
+        error.code = 'EPERM';
+        throw error;
+      }
+      return originalRename(source, destination);
+    }) as typeof fs.renameSync;
+
+    assert.throws(() => replaceDatabaseFile(temp, database), /Simulated Windows file replacement failure/);
+    assert.equal(fs.readFileSync(database, 'utf8'), 'old-valid-database');
+    assert.equal(fs.existsSync(`${database}.previous`), false);
+  } finally {
+    fs.renameSync = originalRename;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('Corrupt main database is recovered from a valid previous snapshot without deleting it', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-recovery-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const previous = `${database}.previous`;
+  const db = new SQL.Database();
+  db.run('CREATE TABLE recovery_test (value TEXT)');
+  db.run("INSERT INTO recovery_test VALUES ('saved-pharmacy-data')");
+  const validBytes = Buffer.from(db.export());
+  db.close();
+
+  try {
+    fs.writeFileSync(database, 'corrupt-database-bytes');
+    fs.writeFileSync(previous, validBytes);
+    recoverDatabaseFile(database, SQL);
+
+    const recovered = new SQL.Database(new Uint8Array(fs.readFileSync(database)));
+    try {
+      const rows = recovered.exec('SELECT value FROM recovery_test');
+      assert.equal(rows[0].values[0][0], 'saved-pharmacy-data');
+    } finally {
+      recovered.close();
+    }
+    assert.equal(fs.existsSync(previous), false);
+    assert.equal(fs.readdirSync(dir).some((name) => name.startsWith('al_dawa_medicos.db.corrupt-')), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Unrecoverable database files are preserved and startup fails safely', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-no-recovery-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const previous = `${database}.previous`;
+  try {
+    fs.writeFileSync(database, 'corrupt-main');
+    fs.writeFileSync(previous, 'corrupt-previous');
+    assert.throws(() => recoverDatabaseFile(database, SQL), /failed its integrity check/);
+    assert.equal(fs.readFileSync(database, 'utf8'), 'corrupt-main');
+    assert.equal(fs.readFileSync(previous, 'utf8'), 'corrupt-previous');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('Karachi business date uses Pakistan time, including UTC day boundaries', () => {
+  assert.equal(getBusinessDate(new Date('2026-12-16T18:59:59.999Z')), '2026-12-16');
+  assert.equal(getBusinessDate(new Date('2026-12-16T19:00:00.000Z')), '2026-12-17');
+  assert.equal(getBusinessDate(new Date('2026-12-17T18:59:59.999Z')), '2026-12-17');
+  assert.equal(getBusinessDate(new Date('2026-12-17T19:00:00.000Z')), '2026-12-18');
+});
+
+test('Business date arithmetic handles month and year boundaries', () => {
+  assert.equal(shiftBusinessDate('2026-12-01', -1), '2026-11-30');
+  assert.equal(shiftBusinessDate('2026-12-31', 1), '2027-01-01');
+  assert.equal(shiftBusinessDate('2024-03-01', -1), '2024-02-29');
+});
+
+
+test('A valid first database snapshot is recovered when only the temporary file exists', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-first-snapshot-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  const db = new SQL.Database();
+  db.run('CREATE TABLE first_run (value TEXT)');
+  db.run("INSERT INTO first_run VALUES ('first-snapshot-data')");
+  const bytes = Buffer.from(db.export());
+  db.close();
+
+  try {
+    fs.writeFileSync(temp, bytes);
+    recoverDatabaseFile(database, SQL);
+    const recovered = new SQL.Database(new Uint8Array(fs.readFileSync(database)));
+    try {
+      const rows = recovered.exec('SELECT value FROM first_run');
+      assert.equal(rows[0].values[0][0], 'first-snapshot-data');
+    } finally {
+      recovered.close();
+    }
+    assert.equal(fs.existsSync(temp), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('A damaged first temporary snapshot is preserved and startup stops safely', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-first-corrupt-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const temp = `${database}.tmp`;
+  try {
+    fs.writeFileSync(temp, 'damaged-first-snapshot');
+    assert.throws(() => recoverDatabaseFile(database, SQL), /initial pharmacy database snapshot is damaged/);
+    assert.equal(fs.existsSync(database), false);
+    assert.equal(fs.readdirSync(dir).some((name) => name.startsWith('al_dawa_medicos.db.tmp-corrupt-')), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('Legacy medicine migration makes liquids and creams single-unit and preserves capsule packs', async () => {
+  process.env.ALDAWA_SQLITE_DRIVER = 'sqljs';
+  try {
+    await initDb();
+    const db = getDb();
+    const now = new Date().toISOString();
+    db.prepare(`INSERT INTO medicines
+      (name, dosage_form, barcode, created_at, base_unit_name, unit2_enabled, unit2_name, unit3_enabled, unit3_name)
+      VALUES (?, ?, ?, ?, 'Tablet', 1, 'Strip', 1, 'Box')`).run('Legacy syrup', 'Syrup', 'TEST-SYRUP-UNIT', now);
+    db.prepare(`INSERT INTO medicines
+      (name, dosage_form, barcode, created_at, base_unit_name, unit2_enabled, unit2_name, unit3_enabled, unit3_name)
+      VALUES (?, ?, ?, ?, 'Tablet', 1, 'Strip', 1, 'Box')`).run('Legacy capsule', 'Capsule', 'TEST-CAPSULE-UNIT', now);
+    db.prepare('DELETE FROM schema_migrations WHERE version = 6').run();
+    runMigrations(db);
+
+    const syrup = db.prepare('SELECT base_unit_name, unit2_enabled, unit3_enabled FROM medicines WHERE barcode = ?').get('TEST-SYRUP-UNIT') as { base_unit_name: string; unit2_enabled: number; unit3_enabled: number };
+    assert.equal(syrup.base_unit_name, 'Bottle');
+    assert.equal(syrup.unit2_enabled, 0);
+    assert.equal(syrup.unit3_enabled, 0);
+
+    const capsule = db.prepare('SELECT base_unit_name, unit2_enabled, unit3_enabled FROM medicines WHERE barcode = ?').get('TEST-CAPSULE-UNIT') as { base_unit_name: string; unit2_enabled: number; unit3_enabled: number };
+    assert.equal(capsule.base_unit_name, 'Capsule');
+    assert.equal(capsule.unit2_enabled, 1);
+    assert.equal(capsule.unit3_enabled, 1);
+  } finally {
+    resetDbInstanceForTesting();
+    delete process.env.ALDAWA_SQLITE_DRIVER;
+  }
+});
+
+
+test('Automatic daily backup is created once per Pakistan business day', async () => {
+  process.env.ALDAWA_SQLITE_DRIVER = 'sqljs';
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-daily-backup-'));
+  try {
+    await initDb();
+    const db = getDb();
+    db.prepare("INSERT OR REPLACE INTO application_settings (key, value) VALUES ('autoBackupDaily', 'true')").run();
+    db.prepare("INSERT OR REPLACE INTO application_settings (key, value) VALUES ('backupDirectory', ?)").run(backupDir);
+    db.prepare("DELETE FROM application_settings WHERE key = 'lastDailyBackupBusinessDate'").run();
+
+    const first = createDailyBackupIfNeeded();
+    assert.equal(first.created, true);
+    assert.ok(first.backupName);
+    assert.equal(fs.readdirSync(backupDir).length, 1);
+
+    const second = createDailyBackupIfNeeded();
+    assert.equal(second.created, false);
+    assert.equal(fs.readdirSync(backupDir).length, 1);
+
+    db.prepare("UPDATE application_settings SET value = 'false' WHERE key = 'autoBackupDaily'").run();
+    db.prepare("DELETE FROM application_settings WHERE key = 'lastDailyBackupBusinessDate'").run();
+    const disabled = createDailyBackupIfNeeded();
+    assert.equal(disabled.created, false);
+    assert.equal(fs.readdirSync(backupDir).length, 1);
+  } finally {
+    resetDbInstanceForTesting();
+    delete process.env.ALDAWA_SQLITE_DRIVER;
+    fs.rmSync(backupDir, { recursive: true, force: true });
   }
 });

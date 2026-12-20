@@ -1,38 +1,12 @@
 import { build } from 'esbuild';
 import fs from 'fs';
 import path from 'path';
-import https from 'https';
 
 const root = process.cwd();
 const outDir = path.join(root, 'win7-dist');
 const publicOut = path.join(outDir, 'public');
 const distDir = path.join(root, 'dist');
 const wasmSrc = path.join(root, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm');
-const nodeExe = path.join(outDir, 'node.exe');
-
-function downloadFile(url, destination) {
-  return new Promise((resolve, reject) => {
-    const output = fs.createWriteStream(destination);
-    https.get(url, (response) => {
-      if (response.statusCode !== 200) {
-        output.close();
-        fs.rmSync(destination, { force: true });
-        reject(new Error(`Could not download Windows 7 Node runtime (HTTP ${response.statusCode}).`));
-        return;
-      }
-      response.pipe(output);
-      output.on('finish', () => output.close(resolve));
-    }).on('error', (error) => {
-      output.close();
-      fs.rmSync(destination, { force: true });
-      reject(error);
-    });
-    output.on('error', (error) => {
-      fs.rmSync(destination, { force: true });
-      reject(error);
-    });
-  });
-}
 
 function requireFile(filePath, label) {
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
@@ -52,24 +26,22 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: ['node13.14'],
+  target: ['node12'],
   external: ['vite', 'node:sqlite'],
   logLevel: 'info',
 });
 
 fs.copyFileSync(wasmSrc, path.join(outDir, 'sql-wasm.wasm'));
-// Use the standalone Node 13.14 runtime instead of Electron's embedded Node.
-// This avoids the Windows 7 Electron/Node timer assertion seen on affected PCs.
-await downloadFile('https://nodejs.org/dist/v13.14.0/win-x64/node.exe', nodeExe);
+// The packaged desktop service runs with Electron 21's embedded Node runtime
+// via ELECTRON_RUN_AS_NODE, avoiding the separate Node 12 executable and its
+// known Windows libuv timer assertion on affected systems.
 fs.cpSync(distDir, publicOut, { recursive: true, force: true });
 
 requireFile(path.join(outDir, 'server.cjs'), 'bundled Node.js server');
-requireFile(nodeExe, 'standalone Windows 7 Node.js runtime');
 requireFile(path.join(outDir, 'sql-wasm.wasm'), 'copied sql.js WebAssembly runtime');
 requireFile(path.join(publicOut, 'index.html'), 'copied frontend');
 
-console.log('Windows 7 standalone bundle verified:');
+console.log('Windows 7 desktop service bundle verified (uses Electron embedded Node runtime):');
 console.log('  win7-dist/server.cjs');
-console.log('  win7-dist/node.exe (Node 13.14.0 for Windows 7)');
 console.log('  win7-dist/sql-wasm.wasm');
 console.log('  win7-dist/public/index.html');

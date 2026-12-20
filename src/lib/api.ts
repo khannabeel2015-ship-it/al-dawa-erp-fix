@@ -2,6 +2,27 @@ import type { Medicine, SellingUnit } from '../types';
 
 const TOKEN_KEY = 'aldawa_session_token';
 
+// The pharmacy operates on Pakistan Standard Time (UTC+5), regardless of the PC's timezone.
+export function getBusinessDateString(now: Date = new Date()): string {
+  return new Date(now.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+// Display timestamps in the pharmacy's timezone, independent of the Windows timezone.
+export function formatBusinessDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('en-PK', {
+    timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: true,
+  }).format(date);
+}
+
+// Add calendar days to a YYYY-MM-DD date without local-time or daylight-saving shifts.
+export function addDaysToDateString(dateString: string, days: number): string {
+  const [year, month, day] = dateString.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
