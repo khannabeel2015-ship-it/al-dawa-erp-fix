@@ -18,6 +18,7 @@ import {
 } from './db.ts';
 import { seedIfEmpty } from './seed.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
+import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
 
 function verifyCleanFirstRun(): void {
   const db = getDb();
@@ -53,6 +54,41 @@ function verifyRollback(): void {
   const after = Number((db.prepare('SELECT COUNT(*) as c FROM audit_logs').get() as { c: number }).c);
   assert.equal(after, before);
 }
+
+test('Purchase TP discounts, extra discounts, manual rates, and free bonus units calculate correctly', () => {
+  const automatic = calculatePurchaseLineAmounts({
+    qty: 10,
+    bonusQty: 1,
+    unitCostPaisas: 100000,
+    pricingMode: 'AUTO',
+    discountPercent: 14.5,
+    extraDiscountPercent: 2,
+  });
+  assert.equal(automatic.grossPaisas, 1000000);
+  assert.equal(automatic.discountPaisas, 162100);
+  assert.equal(automatic.lineTotalPaisas, 837900);
+  assert.equal(automatic.receivedQty, 11);
+
+  const manual = calculatePurchaseLineAmounts({
+    qty: 2,
+    bonusQty: 1,
+    unitCostPaisas: 50000,
+    pricingMode: 'MANUAL',
+    discountPercent: 14.5,
+    extraDiscountPercent: 2,
+  });
+  assert.equal(manual.lineTotalPaisas, 100000);
+  assert.equal(manual.discountPaisas, 0);
+  assert.equal(manual.receivedQty, 3);
+
+  assert.throws(() => calculatePurchaseLineAmounts({
+    qty: 1,
+    bonusQty: -1,
+    unitCostPaisas: 10000,
+    pricingMode: 'AUTO',
+    discountPercent: 14.5,
+  }), /whole numbers/);
+});
 
 test('Fresh native SQLite database starts clean and transaction rollback works', async () => {
   delete process.env.ALDAWA_SQLITE_DRIVER;
