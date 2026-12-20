@@ -1418,6 +1418,9 @@ export function createApiRouter(): express.Router {
             itemCogsPaisas += Math.round((remainingToAllocate * fallbackBatch.cost_per_base_x100) / 100);
           }
 
+          if (lineTotalPaisas < itemCogsPaisas) {
+            throw new Error(`Discount on ${med.name} is too high. Item total cannot be below actual purchase cost Rs. ${(itemCogsPaisas / 100).toFixed(2)}.`);
+          }
           totalCogsPaisas += itemCogsPaisas;
           preparedItems.push({
             medicineId: med.id,
@@ -1435,6 +1438,9 @@ export function createApiRouter(): express.Router {
 
         const invoiceDiscountPaisas = Math.round((subtotalPaisas * discountPercent) / 100);
         const grandTotalPaisas = Math.max(0, subtotalPaisas - invoiceDiscountPaisas + totalTaxPaisas);
+        if (subtotalPaisas - invoiceDiscountPaisas < totalCogsPaisas) {
+          throw new Error(`Bill discount is too high. Maximum safe bill discount is Rs. ${(Math.max(0, subtotalPaisas - totalCogsPaisas) / 100).toFixed(2)} before tax.`);
+        }
 
         if (settings.profitProtectionEnabled && grandTotalPaisas < totalCogsPaisas && !body.allowProfitOverride) {
           throw new Error(
