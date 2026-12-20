@@ -598,7 +598,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                       type="button"
                       onClick={() => setStockFilter(f)}
                       className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer ${
-                        stockFilter === f ? 'bg-white text-[#172B4D] shadow-xs' : 'text-[#64748B]'
+                        stockFilter === f ? 'bg-white text-[#172B4D] shadow-sm' : 'text-[#64748B]'
                       }`}
                     >
                       {f === 'ALL' ? 'All Items' : f === 'LOW' ? 'Low Stock' : 'Out of Stock'}
@@ -771,7 +771,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                   type="button"
                   onClick={() => setExpiryWindow(w.id)}
                   className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer ${
-                    expiryWindow === w.id ? 'bg-white text-[#172B4D] shadow-xs' : 'text-[#64748B]'
+                    expiryWindow === w.id ? 'bg-white text-[#172B4D] shadow-sm' : 'text-[#64748B]'
                   }`}
                 >
                   {w.label}
