@@ -1493,7 +1493,7 @@ export function createApiRouter(): express.Router {
             if (!Number.isSafeInteger(itemCogsPaisas)) throw new Error(`Cost calculation is too large for ${med.name}.`);
           }
 
-          if (lineTotalPaisas < itemCogsPaisas) {
+          if (settings.profitProtectionEnabled && lineTotalPaisas < itemCogsPaisas) {
             throw new Error(`Discount on ${med.name} is too high. Item total cannot be below actual purchase cost Rs. ${(itemCogsPaisas / 100).toFixed(2)}.`);
           }
           totalCogsPaisas += itemCogsPaisas;
@@ -1516,14 +1516,8 @@ export function createApiRouter(): express.Router {
         const invoiceDiscountPaisas = Math.round((subtotalPaisas * discountPercent) / 100);
         const grandTotalPaisas = Math.max(0, subtotalPaisas - invoiceDiscountPaisas + totalTaxPaisas);
         if (!Number.isSafeInteger(grandTotalPaisas)) throw new Error('Sale grand total is too large to process safely.');
-        if (subtotalPaisas - invoiceDiscountPaisas < totalCogsPaisas) {
+        if (settings.profitProtectionEnabled && subtotalPaisas - invoiceDiscountPaisas < totalCogsPaisas) {
           throw new Error(`Bill discount is too high. Maximum safe bill discount is Rs. ${(Math.max(0, subtotalPaisas - totalCogsPaisas) / 100).toFixed(2)} before tax.`);
-        }
-
-        if (settings.profitProtectionEnabled && grandTotalPaisas < totalCogsPaisas) {
-          throw new Error(
-            `Profit Protection triggered: Net bill (Rs. ${(grandTotalPaisas / 100).toFixed(2)}) is below cost of goods (Rs. ${(totalCogsPaisas / 100).toFixed(2)}).`
-          );
         }
 
         const paidInputPaisas = paidInput;
