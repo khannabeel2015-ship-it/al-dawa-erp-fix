@@ -519,8 +519,18 @@ export function createApiRouter(): express.Router {
 
     let where = '1=1';
     const params: Array<string | number> = [];
+    const idsParam = String(req.query.ids || '').trim();
+    if (idsParam) {
+      const ids = idsParam.split(',').map((value) => Number(value.trim()));
+      if (ids.length > 100 || ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+        res.status(400).json({ error: 'Medicine IDs must be a comma-separated list of up to 100 valid IDs.' });
+        return;
+      }
+      where += ` AND m.id IN (${ids.map(() => '?').join(',')})`;
+      params.push(...ids);
+    }
     if (q) {
-      where = '(lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.strength) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
+      where += ' AND (lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.strength) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
       const pat = `%${q}%`;
       params.push(pat, pat, pat, pat, pat);
     }
@@ -1935,25 +1945,59 @@ export function createApiRouter(): express.Router {
     try {
       const purchaseNo = runInTransaction((tx) => {
         const purchaseDate = body.purchaseDate || getBusinessDate();
+        const isValidDateOnly = (value: string) => {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+          const timestamp = Date.parse(`${value}T00:00:00Z`);
+          return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+        };
         const nowIso = new Date().toISOString();
         const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM purchases').get() as { m: number }).m || 0) + 1;
         const pNo = `PUR-${purchaseDate.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
 
+        if (!isValidDateOnly(purchaseDate)) {
+          throw new Error('Purchase date must be a valid YYYY-MM-DD date.');
+        }
         let subtotalPaisas = 0;
         for (const it of body.items) {
-          if (!it.batchNumber?.trim() || !it.expiryDate || it.qty <= 0) {
-            throw new Error('Every purchase item requires a batch number, expiry date, and positive quantity.');
+          const qty = Number(it.qty);
+          const unitCost = Number(it.unitCostPaisas);
+          const lineDiscount = Number(it.discountPaisas || 0);
+          const lineTax = Number(it.taxPaisas || 0);
+          const expiry = String(it.expiryDate || '');
+          if (!Number.isSafeInteger(Number(it.medicineId)) || Number(it.medicineId) <= 0 ||
+              !it.batchNumber?.trim() || it.batchNumber.trim().length > 80 ||
+              !isValidDateOnly(expiry) ||
+              !Number.isSafeInteger(qty) || qty <= 0 ||
+              !Number.isSafeInteger(unitCost) || unitCost < 0 ||
+              !Number.isSafeInteger(lineDiscount) || lineDiscount < 0 ||
+              !Number.isSafeInteger(lineTax) || lineTax < 0) {
+            throw new Error('Every purchase item requires a valid medicine, batch, expiry date, whole-number quantity, and non-negative prices, discounts, and taxes.');
           }
-          subtotalPaisas += Math.round(it.qty * it.unitCostPaisas) - Math.round(it.discountPaisas || 0) + Math.round(it.taxPaisas || 0);
+          const gross = qty * unitCost;
+          if (!Number.isSafeInteger(gross) || lineDiscount > gross) {
+            throw new Error('Purchase line discount cannot exceed its gross amount.');
+          }
+          const lineTotal = gross - lineDiscount + lineTax;
+          if (!Number.isSafeInteger(lineTotal) || lineTotal < 0) throw new Error('Purchase line total is invalid.');
+          subtotalPaisas += lineTotal;
+          if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('Purchase total is too large.');
         }
 
-        const headerDiscount = Math.max(0, Math.round(body.discountPaisas || 0));
+        const headerDiscount = Number(body.discountPaisas || 0);
+        if (!Number.isSafeInteger(headerDiscount) || headerDiscount < 0 || headerDiscount > subtotalPaisas) {
+          throw new Error('Purchase invoice discount must be a valid amount not exceeding the subtotal.');
+        }
         // Section 236H is recorded as a separate invoice-level advance-tax charge.
         // It is not added to medicine batch cost; only the supplier invoice total includes it.
-        const headerTax = Math.max(0, Math.round(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0));
-        const totalPaisas = Math.max(0, subtotalPaisas - headerDiscount + headerTax);
+        const headerTax = Number(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0);
+        if (!Number.isSafeInteger(headerTax) || headerTax < 0) throw new Error('Invoice tax must be a valid non-negative amount.');
+        const totalPaisas = subtotalPaisas - headerDiscount + headerTax;
+        if (!Number.isSafeInteger(totalPaisas) || totalPaisas < 0) throw new Error('Purchase invoice total is invalid.');
         const payMethod = body.paymentMethod || 'CASH';
-        const paidPaisas = payMethod === 'CREDIT' ? 0 : Math.min(totalPaisas, Math.max(0, Math.round(body.paidPaisas || 0)));
+        if (!['CASH', 'BANK', 'CREDIT'].includes(payMethod)) throw new Error('Invalid purchase payment method.');
+        const requestedPaid = Number(body.paidPaisas || 0);
+        if (!Number.isSafeInteger(requestedPaid) || requestedPaid < 0) throw new Error('Paid amount must be a valid non-negative amount.');
+        const paidPaisas = payMethod === 'CREDIT' ? 0 : Math.min(totalPaisas, requestedPaid);
 
         const pRes = tx
           .prepare(
@@ -1993,16 +2037,25 @@ export function createApiRouter(): express.Router {
 
           // Create or add to batch (never overwrite historical unrelated batches)
           const existingBatch = tx
-            .prepare('SELECT id, qty_base FROM medicine_batches WHERE medicine_id = ? AND batch_number = ?')
-            .get(it.medicineId, it.batchNumber.trim()) as { id: number; qty_base: number } | undefined;
+            .prepare('SELECT id, qty_base, expiry_date, cost_per_base_x100 FROM medicine_batches WHERE medicine_id = ? AND batch_number = ?')
+            .get(it.medicineId, it.batchNumber.trim()) as
+              | { id: number; qty_base: number; expiry_date: string; cost_per_base_x100: number }
+              | undefined;
 
           let batchId: number;
           if (existingBatch) {
+            // A batch's historical cost and expiry must never be overwritten by
+            // a later invoice. Refuse mismatched entries instead of corrupting COGS.
+            if (existingBatch.expiry_date !== it.expiryDate ||
+                Number(existingBatch.cost_per_base_x100) !== costPerBaseX100) {
+              throw new Error(
+                `Batch ${it.batchNumber.trim()} already exists for this medicine with a different expiry or unit cost. Use the original values or correct the batch separately; no stock was changed.`
+              );
+            }
             batchId = existingBatch.id;
             tx.prepare(
-              `UPDATE medicine_batches SET qty_base = qty_base + ?, initial_qty_base = initial_qty_base + ?,
-               expiry_date = ?, purchase_cost_paisas = ?, cost_per_base_x100 = ?, status = 'ACTIVE' WHERE id = ?`
-            ).run(qtyBase, qtyBase, it.expiryDate, Math.round(it.unitCostPaisas), costPerBaseX100, batchId);
+              `UPDATE medicine_batches SET qty_base = qty_base + ?, initial_qty_base = initial_qty_base + ?, status = 'ACTIVE' WHERE id = ?`
+            ).run(qtyBase, qtyBase, batchId);
           } else {
             const bRes = tx
               .prepare(

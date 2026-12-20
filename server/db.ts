@@ -179,6 +179,9 @@ class SqlJsDbAdapter implements DbLike {
   private filePath: string | null;
   private txDepth = 0;
   private closed = false;
+  // Reuse the exact committed snapshot for the immediate post-sale backup.
+  // This avoids exporting the entire sql.js database a second time on each bill.
+  private lastPersistedBytes: Buffer | null = null;
 
   constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
     this.filePath = filePath;
@@ -208,6 +211,7 @@ class SqlJsDbAdapter implements DbLike {
         fs.closeSync(fd);
       }
       replaceDatabaseFile(tmpPath, this.filePath);
+      this.lastPersistedBytes = bytes;
       lastSuccessfulPersistAt = new Date().toISOString();
       lastPersistError = null;
     } catch (error) {
@@ -218,7 +222,9 @@ class SqlJsDbAdapter implements DbLike {
   }
 
   exportBytes(): Buffer {
-    return Buffer.from(this.raw.export());
+    // The buffer is immutable from callers' perspective; writeFileSync and
+    // sql.js Database constructors only read it. Fall back before first commit.
+    return this.lastPersistedBytes || Buffer.from(this.raw.export());
   }
 
   exec(sql: string): void {
@@ -1070,6 +1076,19 @@ const MIGRATIONS: Migration[] = [
       UPDATE medicines
       SET unit2_enabled = 0, unit2_name = '', unit3_enabled = 0, unit3_name = ''
       WHERE lower(dosage_form) NOT IN ('tablet', 'capsule', 'cap', 'effervescent tablet');
+    `,
+  },
+  {
+    version: 7,
+    name: 'performance_indexes_for_pos_and_ledgers',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_batches_medicine_status_expiry ON medicine_batches(medicine_id, status, expiry_date, qty_base);
+      CREATE INDEX IF NOT EXISTS idx_medicines_name_nocase ON medicines(name COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_medicines_barcode ON medicines(barcode);
+      CREATE INDEX IF NOT EXISTS idx_customers_name_nocase ON customers(name COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_sales_created_at ON sales(created_at);
+      CREATE INDEX IF NOT EXISTS idx_purchases_purchase_date ON purchases(purchase_date);
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_medicine_created ON stock_movements(medicine_id, created_at);
     `,
   }
 ];

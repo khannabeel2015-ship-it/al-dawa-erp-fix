@@ -1,0 +1,10 @@
+# Local pharmacy data must never be committed.
+data/*.db
+data/*.db-*
+backups/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
