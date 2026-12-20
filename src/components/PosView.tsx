@@ -675,13 +675,6 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   aria-label="Quantity to add"
                   value={qtyInput}
                   onChange={(e) => setQtyInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'F10') {
-                      e.preventDefault();
-                      addMedicineToCart(selectedMed, selectedUnit, parseInt(qtyInput, 10) || 1);
-                      medSearchRef.current?.focus();
-                    }
-                  }}
                   className="w-20 px-2.5 py-2 text-xs font-mono border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                 />
                 <button
