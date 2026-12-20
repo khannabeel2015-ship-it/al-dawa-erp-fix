@@ -1093,8 +1093,11 @@ export function createApiRouter(): express.Router {
       qty?: number;
       reason?: string;
     };
-    if (!batchId || !adjustmentType || !unit || !qty || qty <= 0) {
-      res.status(400).json({ error: 'Valid batch, adjustment type, unit, and positive quantity are required.' });
+    if (!Number.isSafeInteger(batchId) || Number(batchId) <= 0 ||
+        !['ADD', 'DEDUCT'].includes(String(adjustmentType)) ||
+        !['TABLET', 'STRIP', 'BOX'].includes(String(unit)) ||
+        !Number.isSafeInteger(qty) || Number(qty) <= 0) {
+      res.status(400).json({ error: 'Valid batch, adjustment type, selling unit, and whole-number positive quantity are required.' });
       return;
     }
 
@@ -1299,7 +1302,6 @@ export function createApiRouter(): express.Router {
       paymentMethod: PaymentMethod;
       paymentSplit?: { cashPaisas: number; cardPaisas: number; bankPaisas: number };
       notes?: string;
-      allowProfitOverride?: boolean;
       items: Array<{
         medicineId: number;
         unit: SellingUnit;
@@ -1312,6 +1314,36 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Cart is empty.' });
       return;
     }
+    if (body.items.length > 100 || !Number.isSafeInteger(body.customerId) || body.customerId <= 0) {
+      res.status(400).json({ error: 'The sale must contain a valid customer and no more than 100 items.' });
+      return;
+    }
+    if (!['CASH', 'CARD', 'BANK', 'CREDIT', 'SPLIT'].includes(String(body.paymentMethod))) {
+      res.status(400).json({ error: 'Invalid sale payment method.' });
+      return;
+    }
+    for (const item of body.items) {
+      if (!Number.isSafeInteger(item.medicineId) || item.medicineId <= 0 ||
+          !['TABLET', 'STRIP', 'BOX'].includes(String(item.unit)) ||
+          !Number.isSafeInteger(item.qty) || item.qty <= 0 ||
+          !Number.isSafeInteger(item.lineDiscountPaisas ?? 0) || Number(item.lineDiscountPaisas ?? 0) < 0) {
+        res.status(400).json({ error: 'Each sale item requires a valid medicine, selling unit, whole-number quantity, and non-negative whole-number discount.' });
+        return;
+      }
+    }
+    const paidInput = Number(body.paidPaisas ?? 0);
+    if (!Number.isSafeInteger(paidInput) || paidInput < 0) {
+      res.status(400).json({ error: 'Paid amount must be a non-negative whole-number amount in paisas.' });
+      return;
+    }
+    if (body.paymentMethod === 'SPLIT') {
+      const split = body.paymentSplit;
+      if (!split || ![split.cashPaisas, split.cardPaisas, split.bankPaisas].every((value) => Number.isSafeInteger(value) && value >= 0) ||
+          split.cashPaisas + split.cardPaisas + split.bankPaisas !== paidInput) {
+        res.status(400).json({ error: 'Split payment amounts must be valid and add up exactly to the paid amount.' });
+        return;
+      }
+    }
 
     const activeSession = getDb().prepare("SELECT id FROM daily_sessions WHERE business_date = ? AND status = 'OPEN'").get(getBusinessDate());
     if (!activeSession) {
@@ -1320,9 +1352,9 @@ export function createApiRouter(): express.Router {
     }
 
     const settings = getSettingsMap();
-    const discountPercent = Math.max(0, Number(body.discountPercent || 0));
-    if (discountPercent > settings.maxDiscountPercent) {
-      res.status(400).json({ error: `Discount ${discountPercent}% exceeds configured maximum limit of ${settings.maxDiscountPercent}%.` });
+    const discountPercent = Number(body.discountPercent ?? 0);
+    if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > settings.maxDiscountPercent) {
+      res.status(400).json({ error: `Discount must be between 0% and the configured maximum of ${settings.maxDiscountPercent}%.` });
       return;
     }
 
@@ -1354,7 +1386,7 @@ export function createApiRouter(): express.Router {
         }> = [];
 
         for (const item of body.items) {
-          if (!item.qty || item.qty <= 0) throw new Error('Item quantity must be greater than zero.');
+          if (!Number.isSafeInteger(item.qty) || item.qty <= 0) throw new Error('Item quantity must be a whole number greater than zero.');
           const med = tx.prepare('SELECT * FROM medicines WHERE id = ?').get(item.medicineId) as
             | {
                 id: number;
@@ -1378,13 +1410,19 @@ export function createApiRouter(): express.Router {
           const unitPricePaisas =
             item.unit === 'BOX' ? med.box_price_paisas : item.unit === 'STRIP' ? med.strip_price_paisas : med.tablet_price_paisas;
 
-          const rawLineTotal = Math.round(item.qty * unitPricePaisas);
-          const lineDiscountPaisas = Math.max(0, Math.min(rawLineTotal, Math.round(item.lineDiscountPaisas || 0)));
+          const rawLineTotal = item.qty * unitPricePaisas;
+          const lineDiscountPaisas = Number(item.lineDiscountPaisas ?? 0);
+          if (!Number.isSafeInteger(rawLineTotal) || rawLineTotal < 0 || lineDiscountPaisas > rawLineTotal) {
+            throw new Error(`Invalid price or discount for ${med.name}.`);
+          }
           const lineTotalPaisas = rawLineTotal - lineDiscountPaisas;
           const lineTaxPaisas = Math.round((lineTotalPaisas * med.tax_percent) / 100);
 
           subtotalPaisas += lineTotalPaisas;
           totalTaxPaisas += lineTaxPaisas;
+          if (!Number.isSafeInteger(subtotalPaisas) || !Number.isSafeInteger(totalTaxPaisas)) {
+            throw new Error('Sale total is too large to process safely.');
+          }
 
           // FEFO Batch Allocation
           const batchQuery = settings.allowExpiredSaleOverride
@@ -1462,13 +1500,13 @@ export function createApiRouter(): express.Router {
           throw new Error(`Bill discount is too high. Maximum safe bill discount is Rs. ${(Math.max(0, subtotalPaisas - totalCogsPaisas) / 100).toFixed(2)} before tax.`);
         }
 
-        if (settings.profitProtectionEnabled && grandTotalPaisas < totalCogsPaisas && !body.allowProfitOverride) {
+        if (settings.profitProtectionEnabled && grandTotalPaisas < totalCogsPaisas) {
           throw new Error(
             `Profit Protection triggered: Net bill (Rs. ${(grandTotalPaisas / 100).toFixed(2)}) is below cost of goods (Rs. ${(totalCogsPaisas / 100).toFixed(2)}).`
           );
         }
 
-        const paidInputPaisas = Math.max(0, Math.round(body.paidPaisas || 0));
+        const paidInputPaisas = paidInput;
         const appliedPaidPaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.min(grandTotalPaisas, paidInputPaisas);
         const changePaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.max(0, paidInputPaisas - grandTotalPaisas);
         const creditPaisas = Math.max(0, grandTotalPaisas - appliedPaidPaisas);
@@ -1697,6 +1735,10 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Select at least one item quantity to return.' });
       return;
     }
+    if (!['CASH', 'BANK', 'CUSTOMER_CREDIT'].includes(String(paymentMethod || 'CASH'))) {
+      res.status(400).json({ error: 'Invalid sales-return refund method.' });
+      return;
+    }
 
     try {
       const returnNo = runInTransaction((tx) => {
@@ -1724,8 +1766,11 @@ export function createApiRouter(): express.Router {
         }> = [];
 
         for (const reqItem of items) {
-          const qtyToReturn = Math.round(reqItem.returnQtyBase);
-          if (qtyToReturn <= 0) continue;
+          if (!Number.isSafeInteger(reqItem.saleItemId) || reqItem.saleItemId <= 0 ||
+              !Number.isSafeInteger(reqItem.returnQtyBase) || reqItem.returnQtyBase <= 0) {
+            throw new Error('Every return line must have a valid sale item and whole-number positive base-unit quantity.');
+          }
+          const qtyToReturn = reqItem.returnQtyBase;
 
           const si = tx
             .prepare(
@@ -1791,6 +1836,9 @@ export function createApiRouter(): express.Router {
             remToRestore -= restore;
           }
 
+          if (remToRestore !== 0) {
+            throw new Error(`Cannot safely complete this return for ${si.med_name}: the original sale is missing complete batch-allocation history. No return or refund was recorded.`);
+          }
           tx.prepare('UPDATE sale_items SET returned_qty_base = returned_qty_base + ? WHERE id = ?').run(qtyToReturn, si.id);
           retItemsToInsert.push({
             saleItemId: si.id,
@@ -2030,8 +2078,12 @@ export function createApiRouter(): express.Router {
           if (!med) throw new Error(`Medicine #${it.medicineId} not found.`);
           ensureSellingUnitEnabled(it.unit, med.unit2_enabled, med.unit3_enabled);
 
+          if (!['TABLET', 'STRIP', 'BOX'].includes(String(it.unit))) {
+            throw new Error(`Invalid selling unit for medicine #${it.medicineId}.`);
+          }
           const factor = getUnitFactor(it.unit, med.box_to_strip, med.strip_to_tablet);
           const qtyBase = Math.round(it.qty * factor);
+          if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase base quantity is invalid.');
           const lineNetCost = Math.round(it.qty * it.unitCostPaisas) - Math.round(it.discountPaisas || 0) + Math.round(it.taxPaisas || 0);
           const costPerBaseX100 = Math.round((lineNetCost * 100) / qtyBase);
 
@@ -2161,7 +2213,7 @@ export function createApiRouter(): express.Router {
         if (items.length !== itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
         const submitted = new Map<number, number>();
         for (const entry of itemCosts) {
-          if (!Number.isInteger(entry.itemId) || !Number.isFinite(entry.unitCostPaisas) || entry.unitCostPaisas < 0) {
+          if (!Number.isSafeInteger(entry.itemId) || entry.itemId <= 0 || !Number.isSafeInteger(entry.unitCostPaisas) || entry.unitCostPaisas < 0) {
             throw new Error('Every purchase price must be a valid non-negative amount.');
           }
           submitted.set(entry.itemId, Math.round(entry.unitCostPaisas));
@@ -2264,8 +2316,12 @@ export function createApiRouter(): express.Router {
       refundReceivedPaisas?: number;
       reason?: string;
     };
-    if (!supplierId || !batchId || !unit || !qty || qty <= 0) {
-      res.status(400).json({ error: 'Supplier, batch, unit, and positive return quantity are required.' });
+    if (!Number.isSafeInteger(supplierId) || Number(supplierId) <= 0 ||
+        !Number.isSafeInteger(batchId) || Number(batchId) <= 0 ||
+        !['TABLET', 'STRIP', 'BOX'].includes(String(unit)) ||
+        !Number.isSafeInteger(qty) || Number(qty) <= 0 ||
+        !Number.isSafeInteger(refundReceivedPaisas ?? 0) || Number(refundReceivedPaisas ?? 0) < 0) {
+      res.status(400).json({ error: 'Supplier, batch, selling unit, whole-number positive quantity, and valid refund amount are required.' });
       return;
     }
 
