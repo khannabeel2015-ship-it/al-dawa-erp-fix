@@ -1071,6 +1071,19 @@ const MIGRATIONS: Migration[] = [
       SET unit2_enabled = 0, unit2_name = '', unit3_enabled = 0, unit3_name = ''
       WHERE lower(dosage_form) NOT IN ('tablet', 'capsule', 'cap', 'effervescent tablet');
     `,
+  },
+  {
+    version: 7,
+    name: 'performance_indexes_for_pos_and_ledgers',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_batches_medicine_status_expiry ON medicine_batches(medicine_id, status, expiry_date, qty_base);
+      CREATE INDEX IF NOT EXISTS idx_medicines_name_nocase ON medicines(name COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_medicines_barcode ON medicines(barcode);
+      CREATE INDEX IF NOT EXISTS idx_customers_name_nocase ON customers(name COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_sales_created_at ON sales(created_at);
+      CREATE INDEX IF NOT EXISTS idx_purchases_purchase_date ON purchases(purchase_date);
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_medicine_created ON stock_movements(medicine_id, created_at);
+    `,
   }
 ];
 
