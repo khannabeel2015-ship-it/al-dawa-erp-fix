@@ -2344,6 +2344,7 @@ export function createApiRouter(): express.Router {
               qty_base: number;
               cost_per_base_x100: number;
               purchase_id: number | null;
+              supplier_id: number | null;
               box_to_strip: number;
               strip_to_tablet: number;
               unit2_enabled: number;
@@ -2353,6 +2354,20 @@ export function createApiRouter(): express.Router {
           | undefined;
         if (!batch) throw new Error('Batch not found.');
         ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
+
+        // The current return form identifies a batch, not an individual purchase line.
+        // If the same batch was sourced from multiple suppliers, block the return
+        // rather than crediting the wrong supplier's account.
+        const batchSuppliers = tx.prepare(
+          'SELECT DISTINCT p.supplier_id FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id WHERE pi.batch_id = ?'
+        ).all(batchId) as Array<{ supplier_id: number }>;
+        if (batchSuppliers.length > 1) {
+          throw new Error(`Batch ${batch.batch_number} was purchased from multiple suppliers. Select a batch with a single supplier; no stock or supplier balance was changed.`);
+        }
+        const originalSupplierId = batchSuppliers[0]?.supplier_id ?? batch.supplier_id;
+        if (originalSupplierId != null && Number(originalSupplierId) !== supplierId) {
+          throw new Error(`Batch ${batch.batch_number} belongs to a different supplier. Select the supplier recorded on the original purchase.`);
+        }
 
         const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
         const qtyBase = qty * factor;
