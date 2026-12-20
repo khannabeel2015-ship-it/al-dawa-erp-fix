@@ -1998,6 +1998,7 @@ export function createApiRouter(): express.Router {
             expiryDate: String(i.expiry_date),
             unit: String(i.unit),
             qty: Number(i.qty),
+            bonusQty: Number(i.bonus_qty || 0),
             qtyBase: Number(i.qty_base),
             unitCostPaisas: Number(i.unit_cost_paisas),
             discountPaisas: Number(i.discount_paisas),
