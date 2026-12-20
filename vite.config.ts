@@ -34,8 +34,10 @@ export default defineConfig(() => {
       },
     },
     build: {
-      target: ['chrome109', 'edge109', 'firefox115'],
-      cssTarget: ['chrome109', 'edge109', 'firefox115'],
+      // Electron 21 (the last Windows 7-compatible Electron major) embeds
+      // Chromium 106. Do not emit syntax newer than the actual desktop runtime.
+      target: 'chrome106',
+      cssTarget: 'chrome106',
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
