@@ -174,8 +174,9 @@ export function replaceDatabaseFile(tempPath: string, filePath: string): void {
   if (fs.existsSync(previousPath)) fs.unlinkSync(previousPath);
 }
 
-class SqlJsDbAdapter implements DbLike {
+export class SqlJsDbAdapter implements DbLike {
   private raw: SqlJsDatabase;
+  private SQL: SqlJsStatic;
   private filePath: string | null;
   private txDepth = 0;
   private closed = false;
@@ -184,12 +185,15 @@ class SqlJsDbAdapter implements DbLike {
   private lastPersistedBytes: Buffer | null = null;
 
   constructor(SQL: SqlJsStatic, filePath: string | null, initialBytes?: Uint8Array) {
+    this.SQL = SQL;
     this.filePath = filePath;
     if (filePath) recoverDatabaseFile(filePath, SQL);
     if (initialBytes) {
       this.raw = new SQL.Database(initialBytes);
     } else if (filePath && fs.existsSync(filePath)) {
-      this.raw = new SQL.Database(new Uint8Array(fs.readFileSync(filePath)));
+      const bytes = fs.readFileSync(filePath);
+      this.lastPersistedBytes = Buffer.from(bytes);
+      this.raw = new SQL.Database(new Uint8Array(bytes));
     } else {
       this.raw = new SQL.Database();
     }
@@ -217,6 +221,23 @@ class SqlJsDbAdapter implements DbLike {
     } catch (error) {
       lastPersistError = error instanceof Error ? error.message : String(error);
       console.error(`SQLite snapshot persistence failed for ${this.filePath}: ${lastPersistError}`);
+      // sql.js COMMIT changes memory before its snapshot reaches disk. Restore
+      // the last committed bytes so a failed request cannot remain committed in RAM.
+      try {
+        const rollbackBytes = this.lastPersistedBytes ||
+          (this.filePath && fs.existsSync(this.filePath) ? Buffer.from(fs.readFileSync(this.filePath)) : null) ||
+          (this.filePath && fs.existsSync(`${this.filePath}.previous`) ? Buffer.from(fs.readFileSync(`${this.filePath}.previous`)) : null);
+        this.raw.close();
+        this.raw = rollbackBytes
+          ? new this.SQL.Database(new Uint8Array(rollbackBytes))
+          : new this.SQL.Database();
+        this.raw.exec('PRAGMA foreign_keys = ON;');
+        this.txDepth = 0;
+      } catch (restoreError) {
+        this.closed = true;
+        console.error('Could not restore the last committed in-memory database snapshot:', restoreError);
+        throw new Error(`Database persistence failed and in-memory recovery also failed. Stop using the ERP and restart it. Original error: ${lastPersistError}`);
+      }
       throw error;
     }
   }
