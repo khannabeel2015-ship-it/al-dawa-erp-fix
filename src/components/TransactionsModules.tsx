@@ -121,6 +121,9 @@ export function TransactionsModules({
   const [purPaidRupees, setPurPaidRupees] = useState('');
   const [pur236HRupees, setPur236HRupees] = useState('0');
   const [purItems, setPurItems] = useState<PurchaseEntryItem[]>([]);
+  const updatePurchaseItem = (index: number, patch: Partial<PurchaseEntryItem>) => {
+    setPurItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  };
 
   // Sales Return state
   const [retSaleId, setRetSaleId] = useState<string>('');
@@ -992,17 +995,10 @@ export function TransactionsModules({
                   <button
                     type="button"
                     onClick={() =>
-                      setPurItems([
-                        ...purItems,
-                        {
-                          medicineId: medicines[0] ? String(medicines[0].id) : '',
-                          batchNumber: `B-${Date.now().toString().slice(-4)}`,
-                          expiryDate: '2028-06-30',
-                          unit: medicines[0] ? getEnabledUnits(medicines[0]).slice(-1)[0] : 'TABLET',
-                          qty: '1',
-                          unitCostRupees: medicines[0] ? getPurchaseUnitCostRupees(medicines[0], getEnabledUnits(medicines[0]).slice(-1)[0]) : '0',
-                        },
-                      ])
+                      {
+                        const med = medicines[0];
+                        if (med) setPurItems((current) => [...current, createPurchaseEntryItem(med, getEnabledUnits(med).slice(-1)[0])]);
+                      }
                     }
                     className="text-[#3978D5] font-semibold cursor-pointer"
                   >
@@ -1015,14 +1011,16 @@ export function TransactionsModules({
                       value={it.medicineId}
                       onChange={(e) => {
                         const med = medicines.find((m) => m.id === Number(e.target.value));
-                        const next = [...purItems];
-                        next[idx] = {
-                          ...it,
-                          medicineId: e.target.value,
-                          unit: med ? getEnabledUnits(med).slice(-1)[0] : it.unit,
-                          unitCostRupees: med ? getPurchaseUnitCostRupees(med, getEnabledUnits(med).slice(-1)[0]) : it.unitCostRupees,
-                        };
-                        setPurItems(next);
+                        if (med) {
+                          const defaults = createPurchaseEntryItem(med, getEnabledUnits(med).slice(-1)[0]);
+                          updatePurchaseItem(idx, {
+                            ...defaults,
+                            medicineId: e.target.value,
+                            batchNumber: it.batchNumber,
+                            expiryDate: it.expiryDate,
+                            qty: it.qty,
+                          });
+                        }
                       }}
                       className="col-span-3 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
                     >
@@ -1055,15 +1053,12 @@ export function TransactionsModules({
                     <select
                       value={it.unit}
                       onChange={(e) => {
-                        const next = [...purItems];
                         const unit = e.target.value as SellingUnit;
                         const med = medicines.find((m) => String(m.id) === it.medicineId) || medicines[0];
-                        next[idx] = {
-                          ...it,
-                          unit,
-                          unitCostRupees: med ? getPurchaseUnitCostRupees(med, unit) : it.unitCostRupees,
-                        };
-                        setPurItems(next);
+                        if (med) {
+                          const defaults = createPurchaseEntryItem(med, unit);
+                          updatePurchaseItem(idx, { unit, tpRupees: defaults.tpRupees, manualCostRupees: defaults.manualCostRupees });
+                        }
                       }}
                       className="col-span-2 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
                     >
