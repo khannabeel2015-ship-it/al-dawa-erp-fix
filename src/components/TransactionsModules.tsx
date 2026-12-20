@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitPricePaisas, getBusinessDateString } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitPricePaisas, getUnitFactor, getLargestUnitFactor, getBusinessDateString } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
@@ -22,6 +22,12 @@ interface TransactionsModulesProps {
   selectedSaleId: number | null;
   onSelectSale: (id: number) => void;
   onNavigateMode: (mode: NavSectionId, subTab?: string) => void;
+}
+
+function getPurchaseUnitCostRupees(medicine: Medicine, unit: SellingUnit): string {
+  const largestFactor = Math.max(1, getLargestUnitFactor(medicine));
+  const selectedFactor = Math.max(1, getUnitFactor(medicine, unit));
+  return ((medicine.purchasePricePaisas * selectedFactor) / largestFactor / 100).toFixed(2);
 }
 
 export function TransactionsModules({
@@ -118,7 +124,7 @@ export function TransactionsModules({
           expiryDate: '2028-06-30',
           unit: getEnabledUnits(meds[0]).slice(-1)[0],
           qty: '5',
-          unitCostRupees: (getUnitPricePaisas(meds[0], getEnabledUnits(meds[0]).slice(-1)[0]) / 100).toString(),
+          unitCostRupees: getPurchaseUnitCostRupees(meds[0], getEnabledUnits(meds[0]).slice(-1)[0]),
         },
       ]);
     }
@@ -951,9 +957,9 @@ export function TransactionsModules({
                           medicineId: medicines[0] ? String(medicines[0].id) : '',
                           batchNumber: `B-${Date.now().toString().slice(-4)}`,
                           expiryDate: '2028-06-30',
-                          unit: 'BOX',
+                          unit: medicines[0] ? getEnabledUnits(medicines[0]).slice(-1)[0] : 'TABLET',
                           qty: '1',
-                          unitCostRupees: medicines[0] ? (medicines[0].purchasePricePaisas / 100).toString() : '0',
+                          unitCostRupees: medicines[0] ? getPurchaseUnitCostRupees(medicines[0], getEnabledUnits(medicines[0]).slice(-1)[0]) : '0',
                         },
                       ])
                     }
@@ -973,7 +979,7 @@ export function TransactionsModules({
                           ...it,
                           medicineId: e.target.value,
                           unit: med ? getEnabledUnits(med).slice(-1)[0] : it.unit,
-                          unitCostRupees: med ? (getUnitPricePaisas(med, getEnabledUnits(med).slice(-1)[0]) / 100).toString() : it.unitCostRupees,
+                          unitCostRupees: med ? getPurchaseUnitCostRupees(med, getEnabledUnits(med).slice(-1)[0]) : it.unitCostRupees,
                         };
                         setPurItems(next);
                       }}
@@ -1009,7 +1015,13 @@ export function TransactionsModules({
                       value={it.unit}
                       onChange={(e) => {
                         const next = [...purItems];
-                        next[idx].unit = e.target.value as SellingUnit;
+                        const unit = e.target.value as SellingUnit;
+                        const med = medicines.find((m) => String(m.id) === it.medicineId) || medicines[0];
+                        next[idx] = {
+                          ...it,
+                          unit,
+                          unitCostRupees: med ? getPurchaseUnitCostRupees(med, unit) : it.unitCostRupees,
+                        };
                         setPurItems(next);
                       }}
                       className="col-span-2 px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
