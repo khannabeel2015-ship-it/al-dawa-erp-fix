@@ -380,7 +380,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
   // Master Prompt POS Keyboard Shortcuts:
   // F2 New Sale | F3 Medicine Search | F4 Customer | F5 Complete | F6 Complete & Print
-  // F7 Hold | F8 Payment | F9 Print Last Bill | F10 Add Selected Medicine | Ctrl+F Medicine Search
+  // F7 Hold | F8 Payment | F9 Print Last Bill | Alt+5 Add Selected Medicine | Ctrl+F Medicine Search
   // Alt+1/2/3 Tablet/Strip/Box | + / - qty | Delete remove line | Esc close modals & restore focus
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -389,7 +389,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
         handleResetSale();
         return;
       }
-      if (e.key === 'F10') {
+      if (e.altKey && e.key === '5') {
         e.preventDefault();
         if (selectedMed) {
           const units = getEnabledUnits(selectedMed);
@@ -528,7 +528,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
           <span><strong className="font-mono text-[#172B4D]">F2</strong> New Sale</span>
           <span><strong className="font-mono text-[#172B4D]">F3</strong> Search</span>
           <span><strong className="font-mono text-[#172B4D]">F4</strong> Customer</span>
-          <span><strong className="font-mono text-[#172B4D]">F10</strong> Add to Cart</span>
+          <span><strong className="font-mono text-[#172B4D]">Alt+5</strong> Add to Cart</span>
           <span><strong className="font-mono text-[#172B4D]">Alt+1/2/3</strong> Tab/Strip/Box</span>
           <span><strong className="font-mono text-[#172B4D]">F5</strong> Complete</span>
           <span><strong className="font-mono text-[#172B4D]">F6</strong> Save &amp; Print</span>
@@ -579,7 +579,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 value={medQuery}
                 onChange={(e) => setMedQuery(e.target.value)}
                 onKeyDown={handleMedSearchKeyDown}
-                placeholder="Type medicine, generic, or scan barcode (F3) · Enter select · F10 add"
+                placeholder="Type medicine, generic, or scan barcode (F3) · Enter select · Alt+5 add"
                 className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E8F0] rounded bg-white text-[#172B4D] focus:outline-none focus:border-[#3978D5]"
                 autoFocus
               />
@@ -685,7 +685,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   }}
                   className="flex-1 py-2 px-3 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded transition-colors cursor-pointer"
                 >
-                  Add {selectedUnit.toLowerCase()} to Cart (F10)
+                  Add {selectedUnit.toLowerCase()} to Cart (Alt+5)
                 </button>
               </div>
             </div>
@@ -738,7 +738,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 {cart.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-16 text-center text-[#64748B]">
-                      Scan a barcode or use ↑↓ + Enter to select, then F10 to add.
+                      Scan a barcode or use ↑↓ + Enter to select, then Alt+5 to add.
                     </td>
                   </tr>
                 ) : (
