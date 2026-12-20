@@ -2232,7 +2232,7 @@ export function createApiRouter(): express.Router {
           tx.prepare(
             `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
              VALUES (?, ?, 'PURCHASE', ?, ?, 'PURCHASE', ?, ?, ?, ?)`
-          ).run(it.medicineId, batchId, qtyBase, medBalance, pNo, `Purchased ${it.qty} ${it.unit} (${it.batchNumber})`, req.user!.id, nowIso);
+          ).run(it.medicineId, batchId, qtyBase, medBalance, pNo, `Purchased ${it.qty} ${it.unit} + ${bonusQty} bonus (${it.batchNumber})`, req.user!.id, nowIso);
         }
 
         // Supplier ledger credit (payable accrued)
