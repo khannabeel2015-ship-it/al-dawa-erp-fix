@@ -62,14 +62,19 @@ function waitForServer(timeoutMs) {
 function startLocalService() {
   const runtimeDir = path.join(`${APP_ROOT}.unpacked`, 'win7-dist');
   const serverFile = path.join(runtimeDir, 'server.cjs');
-  const nodeExe = path.join(runtimeDir, 'node.exe');
-  log(`Starting local service with standalone Node runtime: ${nodeExe}`);
+  // Reuse the Node.js runtime embedded in this Electron build. Electron 21 is
+  // the final Electron major that supports Windows 7; its embedded Node/libuv
+  // is newer than the separately bundled Node 12 runtime that triggered the
+  // observed Windows timer assertion on some machines.
+  const nodeExe = process.execPath;
+  log(`Starting local service with Electron's embedded Node runtime: ${nodeExe}`);
+  log(`Embedded runtime versions: node=${process.versions.node}, uv=${process.versions.uv}, electron=${process.versions.electron}`);
   log(`Server file: ${serverFile}`);
   if (!fs.existsSync(nodeExe) || !fs.existsSync(serverFile)) {
-    throw new Error('The bundled Windows 7 runtime or local server is missing. Please reinstall the complete application package.');
+    throw new Error('The desktop runtime or local server is missing. Please reinstall the complete application package.');
   }
   log(`App root: ${APP_ROOT}`);
-  log('Launching the bundled Node 12.22.12 service directly (no cmd.exe wrapper).');
+  log('Launching the local service through Electron Run-as-Node mode (no separate Node 12 executable).');
   const dataDir = path.join(app.getPath('userData'), 'data');
   const backupDir = path.join(app.getPath('userData'), 'backups');
   const env = Object.assign({}, process.env, {
@@ -78,7 +83,8 @@ function startLocalService() {
     ALDAWA_APP_ROOT: `${APP_ROOT}.unpacked`,
     ALDAWA_DATA_DIR: dataDir,
     ALDAWA_BACKUP_DIR: backupDir,
-    ALDAWA_SQLITE_DRIVER: 'sqljs'
+    ALDAWA_SQLITE_DRIVER: 'sqljs',
+    ELECTRON_RUN_AS_NODE: '1'
   });
 
   // Node 12.22.12 is the final official Node release line with Windows 7 support.
