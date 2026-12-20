@@ -581,6 +581,49 @@ export function createApiRouter(): express.Router {
     );
   });
 
+  router.post('/medicines/activate-priced-inactive', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    try {
+      const result = runInTransaction((tx) => {
+        const eligible = tx.prepare(`
+          SELECT id FROM medicines
+          WHERE status = 'INACTIVE'
+            AND CASE
+              WHEN unit3_enabled = 1 THEN box_price_paisas > 0
+              WHEN unit2_enabled = 1 THEN strip_price_paisas > 0
+              ELSE tablet_price_paisas > 0
+            END
+        `).all() as Array<{ id: number }>;
+        const skipped = tx.prepare(`
+          SELECT COUNT(*) AS count FROM medicines
+          WHERE status = 'INACTIVE'
+            AND NOT CASE
+              WHEN unit3_enabled = 1 THEN box_price_paisas > 0
+              WHEN unit2_enabled = 1 THEN strip_price_paisas > 0
+              ELSE tablet_price_paisas > 0
+            END
+        `).get() as { count: number };
+        if (eligible.length > 0) {
+          tx.prepare(`
+            UPDATE medicines SET status = 'ACTIVE'
+            WHERE status = 'INACTIVE'
+              AND CASE
+                WHEN unit3_enabled = 1 THEN box_price_paisas > 0
+                WHEN unit2_enabled = 1 THEN strip_price_paisas > 0
+                ELSE tablet_price_paisas > 0
+              END
+          `).run();
+          writeAuditLog(tx, req.user!.id, req.user!.username, 'ACTIVATE_MEDICINES', 'medicine', 'bulk',
+            `Activated ${eligible.length} inactive medicines with valid retail prices`);
+        }
+        return { activated: eligible.length, skippedNoRetailPrice: Number(skipped.count) };
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: 'Could not activate medicines: ' + (err as Error).message });
+    }
+  });
+
   router.post('/medicines', requirePerm('medicines'), (req: AuthedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const name = String(body.name || '').trim();
