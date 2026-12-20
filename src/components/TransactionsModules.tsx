@@ -30,6 +30,60 @@ function getPurchaseUnitCostRupees(medicine: Medicine, unit: SellingUnit): strin
   return ((medicine.purchasePricePaisas * selectedFactor) / largestFactor / 100).toFixed(2);
 }
 
+type PurchasePricingMode = 'AUTO' | 'MANUAL';
+interface PurchaseEntryItem {
+  medicineId: string;
+  batchNumber: string;
+  expiryDate: string;
+  unit: SellingUnit;
+  qty: string;
+  pricingMode: PurchasePricingMode;
+  tpRupees: string;
+  discountPercent: string;
+  extraDiscountPercent: string;
+  bonusQty: string;
+  manualCostRupees: string;
+}
+
+function createPurchaseEntryItem(medicine: Medicine, unit: SellingUnit): PurchaseEntryItem {
+  const tpRupees = getPurchaseUnitCostRupees(medicine, unit);
+  const defaultNetRate = (Number(tpRupees || 0) * 0.855).toFixed(2);
+  return {
+    medicineId: String(medicine.id),
+    batchNumber: `B-${Date.now().toString().slice(-4)}`,
+    expiryDate: '2028-06-30',
+    unit,
+    qty: '1',
+    pricingMode: 'AUTO',
+    tpRupees,
+    discountPercent: '14.5',
+    extraDiscountPercent: '0',
+    bonusQty: '0',
+    manualCostRupees: defaultNetRate,
+  };
+}
+
+function calculatePurchaseEntry(item: PurchaseEntryItem) {
+  const qty = Math.max(0, Number(item.qty) || 0);
+  const bonusQty = Math.max(0, Number(item.bonusQty) || 0);
+  const ratePaisas = toPaisas(item.pricingMode === 'AUTO' ? item.tpRupees : item.manualCostRupees);
+  const grossPaisas = Math.round(qty * ratePaisas);
+  const discountPercent = Math.min(100, Math.max(0, Number(item.discountPercent) || 0));
+  const extraDiscountPercent = Math.min(100, Math.max(0, Number(item.extraDiscountPercent) || 0));
+  const firstDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round(grossPaisas * discountPercent / 100) : 0;
+  const extraDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscountPaisas) * extraDiscountPercent / 100) : 0;
+  const discountPaisas = firstDiscountPaisas + extraDiscountPaisas;
+  const invoiceLinePaisas = Math.max(0, grossPaisas - discountPaisas);
+  const receivedQty = qty + bonusQty;
+  return {
+    grossPaisas,
+    discountPaisas,
+    invoiceLinePaisas,
+    receivedQty,
+    effectiveUnitCostPaisas: receivedQty > 0 ? Math.round(invoiceLinePaisas / receivedQty) : 0,
+  };
+}
+
 export function TransactionsModules({
   mode,
   initialSubTab,
@@ -66,16 +120,7 @@ export function TransactionsModules({
   const [purPayMethod, setPurPayMethod] = useState<'CASH' | 'BANK' | 'CREDIT'>('CASH');
   const [purPaidRupees, setPurPaidRupees] = useState('');
   const [pur236HRupees, setPur236HRupees] = useState('0');
-  const [purItems, setPurItems] = useState<
-    Array<{
-      medicineId: string;
-      batchNumber: string;
-      expiryDate: string;
-      unit: SellingUnit;
-      qty: string;
-      unitCostRupees: string;
-    }>
-  >([]);
+  const [purItems, setPurItems] = useState<PurchaseEntryItem[]>([]);
 
   // Sales Return state
   const [retSaleId, setRetSaleId] = useState<string>('');
@@ -117,16 +162,8 @@ export function TransactionsModules({
     if (!prSupplierId && supps.length > 0) setPrSupplierId(String(supps[0].id));
     if (!prBatchId && bats.length > 0) setPrBatchId(String(bats[0].id));
     if (purItems.length === 0 && meds.length > 0) {
-      setPurItems([
-        {
-          medicineId: String(meds[0].id),
-          batchNumber: `B-${Date.now().toString().slice(-4)}`,
-          expiryDate: '2028-06-30',
-          unit: getEnabledUnits(meds[0]).slice(-1)[0],
-          qty: '5',
-          unitCostRupees: getPurchaseUnitCostRupees(meds[0], getEnabledUnits(meds[0]).slice(-1)[0]),
-        },
-      ]);
+      const unit = getEnabledUnits(meds[0]).slice(-1)[0];
+      setPurItems([{ ...createPurchaseEntryItem(meds[0], unit), qty: '5' }]);
     }
 
     const detailId = selectedSaleId || sList[0]?.id;
@@ -210,7 +247,11 @@ export function TransactionsModules({
           expiryDate: it.expiryDate,
           unit: it.unit,
           qty: Number(it.qty),
-          unitCostPaisas: toPaisas(it.unitCostRupees),
+          pricingMode: it.pricingMode,
+          unitCostPaisas: toPaisas(it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees),
+          discountPercent: it.pricingMode === 'AUTO' ? Number(it.discountPercent) : 0,
+          extraDiscountPercent: it.pricingMode === 'AUTO' ? Number(it.extraDiscountPercent) : 0,
+          bonusQty: Number(it.bonusQty || 0),
         })),
       };
       const res = await apiFetch<{ purchaseNo: string }>('/api/purchases', {
@@ -323,7 +364,7 @@ export function TransactionsModules({
     );
   }, [sales, searchQuery]);
 
-  const purComputedTotal = purItems.reduce((acc, it) => acc + (Number(it.qty) || 0) * toPaisas(it.unitCostRupees), 0);
+  const purComputedTotal = purItems.reduce((acc, it) => acc + calculatePurchaseEntry(it).invoiceLinePaisas, 0);
   const pur236HPaisas = toPaisas(pur236HRupees);
   const purInvoiceTotal = purComputedTotal + pur236HPaisas;
 
