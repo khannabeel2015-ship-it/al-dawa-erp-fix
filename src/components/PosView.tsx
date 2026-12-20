@@ -158,8 +158,20 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     [cart]
   );
 
+  const estimatedCogsPaisas = useMemo(
+    () =>
+      cart.reduce((acc, line) => {
+        const basePerBox = getLargestUnitFactor(line.medicine);
+        const unitFactor = getUnitFactor(line.medicine, line.unit);
+        const approxCostPerBase = line.medicine.purchasePricePaisas / basePerBox;
+        return acc + Math.round(line.qty * unitFactor * approxCostPerBase);
+      }, 0),
+    [cart]
+  );
+
   const discPct = Math.max(0, parseFloat(discountPercent) || 0);
-  const discountPaisas = Math.round((subtotalPaisas * discPct) / 100);
+  const maxSafeInvoiceDiscountPaisas = Math.max(0, subtotalPaisas - estimatedCogsPaisas);
+  const discountPaisas = Math.min(Math.round((subtotalPaisas * discPct) / 100), maxSafeInvoiceDiscountPaisas);
   const grandTotalPaisas = Math.max(0, subtotalPaisas - discountPaisas + totalTaxPaisas);
 
   const effectivePaidPaisas = useMemo(() => {
@@ -173,16 +185,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const changePaisas = paymentMethod === 'CREDIT' ? 0 : Math.max(0, effectivePaidPaisas - grandTotalPaisas);
   const remainingCreditPaisas = Math.max(0, grandTotalPaisas - effectivePaidPaisas);
 
-  const estimatedCogsPaisas = useMemo(
-    () =>
-      cart.reduce((acc, line) => {
-        const basePerBox = getLargestUnitFactor(line.medicine);
-        const unitFactor = getUnitFactor(line.medicine, line.unit);
-        const approxCostPerBase = line.medicine.purchasePricePaisas / basePerBox;
-        return acc + Math.round(line.qty * unitFactor * approxCostPerBase);
-      }, 0),
-    [cart]
-  );
+
 
   const addMedicineToCart = (med: Medicine, unit: SellingUnit, qtyNum: number) => {
     setErrorMsg('');
@@ -377,13 +380,23 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
   // Master Prompt POS Keyboard Shortcuts:
   // F2 New Sale | F3 Medicine Search | F4 Customer | F5 Complete | F6 Complete & Print
-  // F7 Hold | F8 Payment | F9 Print Last Bill | Ctrl+F Medicine Search
+  // F7 Hold | F8 Payment | F9 Print Last Bill | F10 Add Selected Medicine | Ctrl+F Medicine Search
   // Alt+1/2/3 Tablet/Strip/Box | + / - qty | Delete remove line | Esc close modals & restore focus
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F2') {
         e.preventDefault();
         handleResetSale();
+        return;
+      }
+      if (e.key === 'F10') {
+        e.preventDefault();
+        if (selectedMed) {
+          const units = getEnabledUnits(selectedMed);
+          addMedicineToCart(selectedMed, units.includes(selectedUnit) ? selectedUnit : units[0], parseInt(qtyInput, 10) || 1);
+        } else {
+          medSearchRef.current?.focus();
+        }
         return;
       }
       if (e.key === 'F3' || (e.ctrlKey && e.key.toLowerCase() === 'f')) {
@@ -496,7 +509,14 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       setSelectedMed(filteredMedicines[prevIdx]);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      handleBarcodeOrEnter();
+      if (medicines.some((m) => m.barcode === medQuery.trim())) {
+        handleBarcodeOrEnter();
+      } else if (filteredMedicines.length > 0) {
+        const chosen = selectedMed && filteredMedicines.some((m) => m.id === selectedMed.id) ? selectedMed : filteredMedicines[0];
+        setSelectedMed(chosen);
+        const units = getEnabledUnits(chosen);
+        setSelectedUnit(units.includes(selectedUnit) ? selectedUnit : units[0]);
+      }
     }
   };
 
@@ -508,6 +528,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
           <span><strong className="font-mono text-[#172B4D]">F2</strong> New Sale</span>
           <span><strong className="font-mono text-[#172B4D]">F3</strong> Search</span>
           <span><strong className="font-mono text-[#172B4D]">F4</strong> Customer</span>
+          <span><strong className="font-mono text-[#172B4D]">F10</strong> Add to Cart</span>
           <span><strong className="font-mono text-[#172B4D]">Alt+1/2/3</strong> Tab/Strip/Box</span>
           <span><strong className="font-mono text-[#172B4D]">F5</strong> Complete</span>
           <span><strong className="font-mono text-[#172B4D]">F6</strong> Save &amp; Print</span>
@@ -558,7 +579,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 value={medQuery}
                 onChange={(e) => setMedQuery(e.target.value)}
                 onKeyDown={handleMedSearchKeyDown}
-                placeholder="Type medicine, generic, or scan barcode (F3) · ↑↓ + Enter"
+                placeholder="Type medicine, generic, or scan barcode (F3) · Enter select · F10 add"
                 className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E8F0] rounded bg-white text-[#172B4D] focus:outline-none focus:border-[#3978D5]"
                 autoFocus
               />
@@ -655,7 +676,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   value={qtyInput}
                   onChange={(e) => setQtyInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'F10') {
                       e.preventDefault();
                       addMedicineToCart(selectedMed, selectedUnit, parseInt(qtyInput, 10) || 1);
                       medSearchRef.current?.focus();
@@ -671,7 +692,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   }}
                   className="flex-1 py-2 px-3 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded transition-colors cursor-pointer"
                 >
-                  Add {selectedUnit.toLowerCase()} to Cart (Enter)
+                  Add {selectedUnit.toLowerCase()} to Cart (F10)
                 </button>
               </div>
             </div>
@@ -715,6 +736,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   <th className="text-left font-semibold px-2 py-2">Unit</th>
                   <th className="text-center font-semibold px-2 py-2">Qty</th>
                   <th className="text-right font-semibold px-2 py-2">Rate</th>
+                  <th className="text-right font-semibold px-2 py-2">Item Disc.</th>
                   <th className="text-right font-semibold px-2 py-2">Total</th>
                   <th className="w-8 px-2 py-2"></th>
                 </tr>
@@ -722,13 +744,15 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
               <tbody className="divide-y divide-[#E2E8F0]">
                 {cart.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-16 text-center text-[#64748B]">
-                      Scan a barcode or press ↑↓ + Enter on a medicine to start billing.
+                    <td colSpan={7} className="px-4 py-16 text-center text-[#64748B]">
+                      Scan a barcode or use ↑↓ + Enter to select, then F10 to add.
                     </td>
                   </tr>
                 ) : (
                   cart.map((line) => {
                     const rate = getUnitPricePaisas(line.medicine, line.unit);
+                    const unitCost = Math.round((line.medicine.purchasePricePaisas * getUnitFactor(line.medicine, line.unit)) / getLargestUnitFactor(line.medicine));
+                    const maxLineDiscount = Math.max(0, Math.round(line.qty * (rate - unitCost)));
                     const total = Math.max(0, Math.round(line.qty * rate) - line.lineDiscountPaisas);
                     const isRowSelected = selectedCartUid === line.uid;
                     return (
@@ -793,6 +817,17 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                         </td>
                         <td className="px-2 py-2 text-right font-mono tabular-nums text-[#64748B]">
                           {(rate / 100).toFixed(0)}
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          <input type="number" min={0} max={maxLineDiscount / 100} step="0.01"
+                            aria-label={`Discount for ${line.medicine.name}`}
+                            title={`Maximum item discount Rs. ${(maxLineDiscount / 100).toFixed(2)}`}
+                            value={(line.lineDiscountPaisas / 100).toFixed(2)}
+                            onChange={(e) => {
+                              const entered = Math.max(0, Math.round((Number(e.target.value) || 0) * 100));
+                              setCart((prev) => prev.map((c) => c.uid === line.uid ? { ...c, lineDiscountPaisas: Math.min(entered, maxLineDiscount) } : c));
+                            }}
+                            className="w-16 text-right px-1 py-1 border border-[#E2E8F0] rounded font-mono text-[11px]" />
                         </td>
                         <td className="px-2 py-2 text-right font-mono tabular-nums font-semibold text-[#172B4D]">
                           {formatPkr(total, false)}
@@ -877,14 +912,19 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[#64748B]">Discount % (Max {settings.maxDiscountPercent}%)</span>
+                <span className="text-[#64748B]">Bill Discount % (Max {settings.maxDiscountPercent}%)</span>
                 <input
                   type="number"
                   min={0}
                   max={settings.maxDiscountPercent}
                   step="0.5"
                   value={discountPercent}
-                  onChange={(e) => setDiscountPercent(e.target.value)}
+                  onChange={(e) => {
+                    const requested = Math.round((subtotalPaisas * Math.max(0, Number(e.target.value) || 0)) / 100);
+                    if (subtotalPaisas > 0 && requested > maxSafeInvoiceDiscountPaisas) {
+                      setDiscountPercent(((maxSafeInvoiceDiscountPaisas / subtotalPaisas) * 100).toFixed(2));
+                    } else setDiscountPercent(e.target.value);
+                  }}
                   className="w-16 text-right px-2 py-1 text-xs font-mono border border-[#E2E8F0] rounded"
                 />
               </div>
