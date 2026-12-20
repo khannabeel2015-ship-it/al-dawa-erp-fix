@@ -1346,6 +1346,10 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Paid amount must be a non-negative whole-number amount in paisas.' });
       return;
     }
+    if (body.paymentMethod === 'CREDIT' && paidInput !== 0) {
+      res.status(400).json({ error: 'A credit-only sale cannot include a cash paid amount.' });
+      return;
+    }
     if (body.paymentMethod === 'SPLIT') {
       const split = body.paymentSplit;
       if (!split || ![split.cashPaisas, split.cardPaisas, split.bankPaisas].every((value) => Number.isSafeInteger(value) && value >= 0) ||
@@ -1465,6 +1469,7 @@ export function createApiRouter(): express.Router {
               costPerBaseX100: b.cost_per_base_x100,
             });
             itemCogsPaisas += Math.round((take * b.cost_per_base_x100) / 100);
+            if (!Number.isSafeInteger(itemCogsPaisas)) throw new Error(`Cost calculation is too large for ${med.name}.`);
             remainingToAllocate -= take;
           }
 
@@ -1484,12 +1489,14 @@ export function createApiRouter(): express.Router {
               costPerBaseX100: fallbackBatch.cost_per_base_x100,
             });
             itemCogsPaisas += Math.round((remainingToAllocate * fallbackBatch.cost_per_base_x100) / 100);
+            if (!Number.isSafeInteger(itemCogsPaisas)) throw new Error(`Cost calculation is too large for ${med.name}.`);
           }
 
           if (lineTotalPaisas < itemCogsPaisas) {
             throw new Error(`Discount on ${med.name} is too high. Item total cannot be below actual purchase cost Rs. ${(itemCogsPaisas / 100).toFixed(2)}.`);
           }
           totalCogsPaisas += itemCogsPaisas;
+          if (!Number.isSafeInteger(totalCogsPaisas)) throw new Error('Sale cost total is too large to process safely.');
           preparedItems.push({
             medicineId: med.id,
             name: med.name,
@@ -1506,6 +1513,7 @@ export function createApiRouter(): express.Router {
 
         const invoiceDiscountPaisas = Math.round((subtotalPaisas * discountPercent) / 100);
         const grandTotalPaisas = Math.max(0, subtotalPaisas - invoiceDiscountPaisas + totalTaxPaisas);
+        if (!Number.isSafeInteger(grandTotalPaisas)) throw new Error('Sale grand total is too large to process safely.');
         if (subtotalPaisas - invoiceDiscountPaisas < totalCogsPaisas) {
           throw new Error(`Bill discount is too high. Maximum safe bill discount is Rs. ${(Math.max(0, subtotalPaisas - totalCogsPaisas) / 100).toFixed(2)} before tax.`);
         }
@@ -2379,7 +2387,10 @@ export function createApiRouter(): express.Router {
           throw new Error(`Batch ${batch.batch_number} was purchased from multiple suppliers. Select a batch with a single supplier; no stock or supplier balance was changed.`);
         }
         const originalSupplierId = batchSuppliers[0]?.supplier_id ?? batch.supplier_id;
-        if (originalSupplierId != null && Number(originalSupplierId) !== validSupplierId) {
+        if (originalSupplierId == null) {
+          throw new Error(`The supplier for batch ${batch.batch_number} cannot be verified. No purchase return was recorded.`);
+        }
+        if (Number(originalSupplierId) !== validSupplierId) {
           throw new Error(`Batch ${batch.batch_number} belongs to a different supplier. Select the supplier recorded on the original purchase.`);
         }
 
@@ -2409,7 +2420,7 @@ export function createApiRouter(): express.Router {
         tx.prepare(
           `INSERT INTO purchase_return_items (purchase_return_id, medicine_id, batch_id, unit, qty, qty_base, unit_cost_paisas, line_total_paisas)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(prId, batch.medicine_id, validBatchId, validUnit, validQty, qtyBase, Math.round(totalPaisas / qty), totalPaisas);
+        ).run(prId, batch.medicine_id, validBatchId, validUnit, validQty, qtyBase, Math.round(totalPaisas / validQty), totalPaisas);
 
         tx.prepare('UPDATE medicine_batches SET qty_base = qty_base - ? WHERE id = ?').run(qtyBase, validBatchId);
         const medBal = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
