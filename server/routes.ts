@@ -1945,11 +1945,16 @@ export function createApiRouter(): express.Router {
     try {
       const purchaseNo = runInTransaction((tx) => {
         const purchaseDate = body.purchaseDate || getBusinessDate();
+        const isValidDateOnly = (value: string) => {
+          if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+          const timestamp = Date.parse(`${value}T00:00:00Z`);
+          return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+        };
         const nowIso = new Date().toISOString();
         const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM purchases').get() as { m: number }).m || 0) + 1;
         const pNo = `PUR-${purchaseDate.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
 
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) || Number.isNaN(Date.parse(`${purchaseDate}T00:00:00Z`))) {
+        if (!isValidDateOnly(purchaseDate)) {
           throw new Error('Purchase date must be a valid YYYY-MM-DD date.');
         }
         let subtotalPaisas = 0;
@@ -1961,7 +1966,7 @@ export function createApiRouter(): express.Router {
           const expiry = String(it.expiryDate || '');
           if (!Number.isSafeInteger(Number(it.medicineId)) || Number(it.medicineId) <= 0 ||
               !it.batchNumber?.trim() || it.batchNumber.trim().length > 80 ||
-              !/^\d{4}-\d{2}-\d{2}$/.test(expiry) || Number.isNaN(Date.parse(`${expiry}T00:00:00Z`)) ||
+              !isValidDateOnly(expiry) ||
               !Number.isSafeInteger(qty) || qty <= 0 ||
               !Number.isSafeInteger(unitCost) || unitCost < 0 ||
               !Number.isSafeInteger(lineDiscount) || lineDiscount < 0 ||
