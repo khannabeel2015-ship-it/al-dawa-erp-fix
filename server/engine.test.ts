@@ -105,6 +105,31 @@ test('Windows 7 sql.js driver starts clean and transaction rollback works', asyn
   }
 });
 
+test('POS and ledger query performance indexes are installed by migration', async () => {
+  delete process.env.ALDAWA_SQLITE_DRIVER;
+  resetDbInstanceForTesting();
+  try {
+    await initDb();
+    const indexes = getDb().prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'index'"
+    ).all() as Array<{ name: string }>;
+    const names = new Set(indexes.map((row) => row.name));
+    for (const expected of [
+      'idx_batches_medicine_status_expiry',
+      'idx_medicines_name_nocase',
+      'idx_medicines_barcode',
+      'idx_customers_name_nocase',
+      'idx_sales_created_at',
+      'idx_purchases_purchase_date',
+      'idx_stock_movements_medicine_created',
+    ]) {
+      assert.ok(names.has(expected), `Missing performance index: ${expected}`);
+    }
+  } finally {
+    resetDbInstanceForTesting();
+  }
+});
+
 test('Windows-style database replacement safely replaces an existing SQLite file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-replace-'));
   const database = path.join(dir, 'al_dawa_medicos.db');
