@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitFactor, getBusinessDateString } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getBusinessDateString } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
