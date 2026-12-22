@@ -1407,8 +1407,6 @@ export function createApiRouter(): express.Router {
         if (!customer) throw new Error('Selected customer not found.');
 
         let subtotalPaisas = 0;
-        let itemGstPaisas = 0;
-        let itemAddGstPaisas = 0;
         let totalTaxPaisas = 0;
         let totalCogsPaisas = 0;
 
@@ -2081,6 +2079,8 @@ export function createApiRouter(): express.Router {
           throw new Error('Purchase date must be a valid YYYY-MM-DD date.');
         }
         let subtotalPaisas = 0;
+        let itemGstPaisas = 0;
+        let itemAddGstPaisas = 0;
         for (const it of body.items) {
           const qty = Number(it.qty);
           const bonusQty = Number(it.bonusQty ?? 0);
