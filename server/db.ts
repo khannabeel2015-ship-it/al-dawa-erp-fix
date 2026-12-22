@@ -1182,6 +1182,8 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_return_items_return ON sales_return_items(sales_return_id);
       CREATE INDEX IF NOT EXISTS idx_cashbook_method_date ON cashbook(payment_method, tx_date);
       CREATE INDEX IF NOT EXISTS idx_batches_med_status_expiry ON medicine_batches(medicine_id, status, expiry_date, qty_base);
+      CREATE INDEX IF NOT EXISTS idx_batches_status_expiry_qty ON medicine_batches(status, expiry_date, qty_base);
+      CREATE INDEX IF NOT EXISTS idx_medicines_status_name ON medicines(status, name);
     `,
   },
 ];
