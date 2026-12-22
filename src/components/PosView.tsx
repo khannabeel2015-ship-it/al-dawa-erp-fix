@@ -118,7 +118,6 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
   return (
     <>
       <tr className="bg-[#F8FAFC] border-t-2 border-[#3978D5]/30">
-        <td className="px-2 py-2 text-center font-mono text-[#64748B]">+</td>
         <td className="px-2 py-2 min-w-[230px]">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -166,6 +165,7 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
         </td>
         <td className="px-2 py-2 text-right text-[#94A3B8]">—</td>
         <td className="px-2 py-2 text-right text-[#94A3B8]">—</td>
+        <td className="px-2 py-2 text-right text-[#94A3B8]">—</td>
         <td className="px-2 py-2 text-right">
           <button
             type="button"
@@ -176,11 +176,10 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
             Add · Shift+Enter
           </button>
         </td>
-        <td className="px-2 py-2 text-center text-[#94A3B8]"> </td>
       </tr>
       {!picked && (loading || results.length > 0) && (
         <tr>
-          <td colSpan={8} className="px-3 pb-2">
+          <td colSpan={7} className="px-3 pb-2">
             <div className="ml-6 border border-[#D8E2F0] rounded-md bg-white shadow-sm overflow-hidden">
               <div className="px-3 py-1.5 bg-[#F3F5F9] text-[10px] font-semibold tracking-wide text-[#64748B]">
                 {loading ? 'SEARCHING MEDICINES…' : `SUGGESTIONS · ${results.length} MATCHES · ↑↓ TO NAVIGATE`}
@@ -808,7 +807,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
         </div>
       )}
 
-      {/* 3-Column POS Workspace */}
+      {/* Unified billing table with compact checkout panel */}
       <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
         {/* CENTER AREA: Active Shopping Cart */}
         <div className="col-span-12 lg:col-span-9 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0">
