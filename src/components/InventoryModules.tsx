@@ -135,7 +135,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
 
     // Stock Management only needs medicine, batch and movement records.
     const [meds, bat, mov] = await Promise.all([
-      apiFetch<Medicine[]>('/api/medicines'),
+      apiFetch<Medicine[]>('/api/medicines', { signal: controller.signal }),
       apiFetch<MedicineBatch[]>('/api/batches', { signal: controller.signal }),
       apiFetch<StockMovement[]>('/api/stock-movements', { signal: controller.signal }),
     ]);
