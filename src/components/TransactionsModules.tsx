@@ -1166,7 +1166,7 @@ export function TransactionsModules({
                           <input type="number" min={1} step={1} value={it.qty} onChange={(e) => updatePurchaseItem(idx, { qty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
                       </div>
-                      <div className="grid grid-cols-16 gap-2 items-end">
+                      <div className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-2 items-end">
                         <label className="col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'Retail / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
                           <input type="number" min={0} step="0.01" value={it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees} onChange={(e) => updatePurchaseItem(idx, it.pricingMode === 'AUTO' ? { tpRupees: e.target.value } : { manualCostRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
