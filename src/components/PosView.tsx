@@ -179,28 +179,30 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
       {!picked && (loading || results.length > 0) && (
         <tr>
           <td colSpan={7} className="px-3 pb-2">
-            <div className="ml-6 border border-[#D8E2F0] rounded-md bg-white shadow-sm overflow-hidden">
-              <div className="px-3 py-1.5 bg-[#F3F5F9] text-[10px] font-semibold tracking-wide text-[#64748B]">
+            <div className="ml-6 max-h-[480px] flex flex-col border border-[#D8E2F0] rounded-md bg-white shadow-sm overflow-hidden">
+              <div className="shrink-0 px-3 py-1.5 bg-[#F3F5F9] text-[10px] font-semibold tracking-wide text-[#64748B]">
                 {loading ? 'SEARCHING MEDICINES…' : `SUGGESTIONS · ${results.length} MATCHES · ↑↓ TO NAVIGATE`}
               </div>
-              {results.map((medicine, index) => (
-                <button
-                  key={medicine.id}
-                  type="button"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => choose(medicine)}
-                  className={`w-full px-3 py-2 flex items-center justify-between gap-3 text-left border-t border-[#EEF2F7] ${index === activeIndex ? 'bg-[#EAF2FF]' : 'hover:bg-[#F8FAFC]'}`}
-                >
-                  <span className="min-w-0">
-                    <span className="block text-xs font-semibold text-[#172B4D] truncate">{medicine.name}</span>
-                    <span className="block text-[10px] text-[#64748B] truncate">{[medicine.genericName, medicine.strength, medicine.brand].filter(Boolean).join(' · ')}</span>
-                  </span>
-                  <span className="shrink-0 text-right">
-                    <span className="block text-[11px] font-mono font-semibold text-[#172B4D]">{formatMedicineStock(medicine)}</span>
-                    <span className="block text-[10px] text-[#64748B]">Available stock</span>
-                  </span>
-                </button>
-              ))}
+              <div className="max-h-[440px] overflow-y-auto overscroll-contain">
+                {results.map((medicine, index) => (
+                  <button
+                    key={medicine.id}
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => choose(medicine)}
+                    className={`w-full px-3 py-1.5 min-h-[38px] flex items-center justify-between gap-3 text-left border-t border-[#EEF2F7] ${index === activeIndex ? 'bg-[#EAF2FF]' : 'hover:bg-[#F8FAFC]'}`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[11px] leading-4 font-semibold text-[#172B4D] truncate">{medicine.name}</span>
+                      <span className="block text-[9px] leading-3 text-[#64748B] truncate">{[medicine.genericName, medicine.strength, medicine.brand].filter(Boolean).join(' · ')}</span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-[10px] leading-4 font-mono font-semibold text-[#172B4D]">{formatMedicineStock(medicine)}</span>
+                      <span className="block text-[9px] leading-3 text-[#64748B]">Available stock</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           </td>
         </tr>
