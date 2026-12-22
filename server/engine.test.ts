@@ -14,9 +14,11 @@ import {
   resetDbInstanceForTesting,
   runInTransaction,
   runMigrations,
+  SqlJsDbAdapter,
 } from './db.ts';
 import { seedIfEmpty } from './seed.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
+import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
 
 function verifyCleanFirstRun(): void {
   const db = getDb();
@@ -52,6 +54,41 @@ function verifyRollback(): void {
   const after = Number((db.prepare('SELECT COUNT(*) as c FROM audit_logs').get() as { c: number }).c);
   assert.equal(after, before);
 }
+
+test('Purchase TP discounts, extra discounts, manual rates, and free bonus units calculate correctly', () => {
+  const automatic = calculatePurchaseLineAmounts({
+    qty: 10,
+    bonusQty: 1,
+    unitCostPaisas: 100000,
+    pricingMode: 'AUTO',
+    discountPercent: 14.5,
+    extraDiscountPercent: 2,
+  });
+  assert.equal(automatic.grossPaisas, 1000000);
+  assert.equal(automatic.discountPaisas, 162100);
+  assert.equal(automatic.lineTotalPaisas, 837900);
+  assert.equal(automatic.receivedQty, 11);
+
+  const manual = calculatePurchaseLineAmounts({
+    qty: 2,
+    bonusQty: 1,
+    unitCostPaisas: 50000,
+    pricingMode: 'MANUAL',
+    discountPercent: 14.5,
+    extraDiscountPercent: 2,
+  });
+  assert.equal(manual.lineTotalPaisas, 100000);
+  assert.equal(manual.discountPaisas, 0);
+  assert.equal(manual.receivedQty, 3);
+
+  assert.throws(() => calculatePurchaseLineAmounts({
+    qty: 1,
+    bonusQty: -1,
+    unitCostPaisas: 10000,
+    pricingMode: 'AUTO',
+    discountPercent: 14.5,
+  }), /whole numbers/);
+});
 
 test('Fresh native SQLite database starts clean and transaction rollback works', async () => {
   delete process.env.ALDAWA_SQLITE_DRIVER;
@@ -102,6 +139,34 @@ test('Windows 7 sql.js driver starts clean and transaction rollback works', asyn
   } finally {
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
+  }
+});
+
+test('POS and ledger query performance indexes are installed by migration', async () => {
+  delete process.env.ALDAWA_SQLITE_DRIVER;
+  resetDbInstanceForTesting();
+  try {
+    await initDb();
+    const indexes = getDb().prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'index'"
+    ).all() as Array<{ name: string }>;
+    const names = new Set(indexes.map((row) => row.name));
+    for (const expected of [
+      'idx_batches_medicine_status_expiry',
+      'idx_medicines_name_nocase',
+      'idx_medicines_barcode',
+      'idx_customers_name_nocase',
+      'idx_sales_created_at',
+      'idx_purchases_purchase_date',
+      'idx_stock_movements_medicine_created',
+    ]) {
+      assert.ok(names.has(expected), `Missing performance index: ${expected}`);
+    }
+    const purchaseColumns = getDb().prepare('PRAGMA table_info(purchase_items)').all() as Array<{ name: string }>;
+    assert.ok(purchaseColumns.some((column) => column.name === 'bonus_qty'), 'Purchase items must store free bonus quantities');
+
+  } finally {
+    resetDbInstanceForTesting();
   }
 });
 
@@ -327,5 +392,35 @@ test('Automatic daily backup is created once per Pakistan business day', async (
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
     fs.rmSync(backupDir, { recursive: true, force: true });
+  }
+});
+
+
+test('sql.js adapter rolls back an in-memory write when snapshot persistence fails', async () => {
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-db-persist-failure-'));
+  const database = path.join(dir, 'al_dawa_medicos.db');
+  const tmpPath = `${database}.tmp`;
+  const initial = new SQL.Database();
+  initial.exec('CREATE TABLE persistence_test (value TEXT)');
+  fs.writeFileSync(database, Buffer.from(initial.export()));
+  initial.close();
+
+  const adapter = new SqlJsDbAdapter(SQL, database);
+  const originalWriteFileSync = fs.writeFileSync;
+  try {
+    fs.writeFileSync = ((filePath: fs.PathLike | number, ...args: unknown[]) => {
+      if (String(filePath) === tmpPath) throw new Error('Simulated disk full');
+      return (originalWriteFileSync as (...values: unknown[]) => void)(filePath, ...args);
+    }) as typeof fs.writeFileSync;
+
+    assert.throws(() => adapter.prepare('INSERT INTO persistence_test (value) VALUES (?)').run('must-not-remain'), /Simulated disk full/);
+    fs.writeFileSync = originalWriteFileSync;
+    const count = adapter.prepare('SELECT COUNT(*) AS c FROM persistence_test').get() as { c: number };
+    assert.equal(Number(count.c), 0, 'A failed disk commit must not remain committed in memory');
+  } finally {
+    fs.writeFileSync = originalWriteFileSync;
+    adapter.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

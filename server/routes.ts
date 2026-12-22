@@ -11,6 +11,7 @@ import {
 } from './db.ts';
 import type { AppSettings, PaymentMethod, PermissionKey, SellingUnit } from '../src/types.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
+import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
 
 interface AuthedUser {
   id: number;
@@ -225,6 +226,30 @@ export function createApiRouter(): express.Router {
 
   router.put('/settings', requirePerm('settings'), (req: AuthedRequest, res: Response) => {
     const body = req.body as Partial<AppSettings>;
+    const numericSettings: Array<{ key: keyof AppSettings; min: number; max: number; integer?: boolean }> = [
+      { key: 'maxDiscountPercent', min: 0, max: 100 },
+      { key: 'defaultTaxPercent', min: 0, max: 100 },
+      { key: 'lowStockDefaultThreshold', min: 0, max: 100000000, integer: true },
+      { key: 'expiryAlertDays', min: 0, max: 3650, integer: true },
+    ];
+    for (const rule of numericSettings) {
+      const value = body[rule.key];
+      if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < rule.min || value > rule.max || (rule.integer && !Number.isSafeInteger(value)))) {
+        res.status(400).json({ error: `Invalid setting value for ${rule.key}.` });
+        return;
+      }
+    }
+    const booleanSettings: Array<keyof AppSettings> = ['autoBackupAfterSale', 'autoBackupDaily', 'profitProtectionEnabled', 'allowNegativeStock', 'allowExpiredSaleOverride', 'setupCompleted'];
+    for (const key of booleanSettings) {
+      if (body[key] !== undefined && typeof body[key] !== 'boolean') {
+        res.status(400).json({ error: `Setting ${key} must be true or false.` });
+        return;
+      }
+    }
+    if (body.receiptSize !== undefined && !['58mm', '80mm'].includes(String(body.receiptSize))) {
+      res.status(400).json({ error: 'Receipt size must be 58mm or 80mm.' });
+      return;
+    }
     const allowedKeys: Array<keyof AppSettings> = [
       'pharmacyName',
       'pharmacyAddress',
@@ -518,12 +543,32 @@ export function createApiRouter(): express.Router {
     const todayStr = getBusinessDate();
 
     let where = '1=1';
-    const params: string[] = [];
-    if (q) {
-      where = '(lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
-      const pat = `%${q}%`;
-      params.push(pat, pat, pat, pat);
+    const params: Array<string | number> = [];
+    const idsParam = String(req.query.ids || '').trim();
+    if (idsParam) {
+      const ids = idsParam.split(',').map((value) => Number(value.trim()));
+      if (ids.length > 100 || ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+        res.status(400).json({ error: 'Medicine IDs must be a comma-separated list of up to 100 valid IDs.' });
+        return;
+      }
+      where += ` AND m.id IN (${ids.map(() => '?').join(',')})`;
+      params.push(...ids);
     }
+    if (q) {
+      where += ' AND (lower(m.name) LIKE lower(?) OR lower(m.generic_name) LIKE lower(?) OR lower(m.strength) LIKE lower(?) OR lower(m.brand) LIKE lower(?) OR m.barcode LIKE ?)';
+      const pat = `%${q}%`;
+      params.push(pat, pat, pat, pat, pat);
+    }
+    const requestedStatus = String(req.query.status || '').toUpperCase();
+    if (requestedStatus === 'ACTIVE' || requestedStatus === 'INACTIVE') {
+      where += ' AND m.status = ?';
+      params.push(requestedStatus);
+    }
+    const requestedLimit = Number(req.query.limit);
+    const limitSql = Number.isInteger(requestedLimit) && requestedLimit > 0
+      ? ' LIMIT ?'
+      : '';
+    if (limitSql) params.push(Math.min(requestedLimit, 100));
 
     const rows = db
       .prepare(
@@ -538,7 +583,7 @@ export function createApiRouter(): express.Router {
          LEFT JOIN manufacturers mf ON m.manufacturer_id = mf.id
          LEFT JOIN suppliers s ON m.default_supplier_id = s.id
          WHERE ${where}
-         ORDER BY m.name ASC`
+         ORDER BY m.name ASC${limitSql}`
       )
       .all(todayStr, todayStr, ...params) as Array<Record<string, unknown>>;
 
@@ -1073,10 +1118,17 @@ export function createApiRouter(): express.Router {
       qty?: number;
       reason?: string;
     };
-    if (!batchId || !adjustmentType || !unit || !qty || qty <= 0) {
-      res.status(400).json({ error: 'Valid batch, adjustment type, unit, and positive quantity are required.' });
+    if (!Number.isSafeInteger(batchId) || Number(batchId) <= 0 ||
+        !['ADD', 'DEDUCT'].includes(String(adjustmentType)) ||
+        !['TABLET', 'STRIP', 'BOX'].includes(String(unit)) ||
+        !Number.isSafeInteger(qty) || Number(qty) <= 0) {
+      res.status(400).json({ error: 'Valid batch, adjustment type, selling unit, and whole-number positive quantity are required.' });
       return;
     }
+    const validBatchId = Number(batchId);
+    const validAdjustmentType = adjustmentType as 'ADD' | 'DEDUCT';
+    const validUnit = unit as SellingUnit;
+    const validQty = Number(qty);
 
     try {
       runInTransaction((tx) => {
@@ -1085,20 +1137,22 @@ export function createApiRouter(): express.Router {
             `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.unit2_enabled, m.unit3_enabled, m.name as med_name
              FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
           )
-          .get(batchId) as
+          .get(validBatchId) as
           | { id: number; medicine_id: number; batch_number: string; qty_base: number; box_to_strip: number; strip_to_tablet: number; unit2_enabled: number; unit3_enabled: number; med_name: string }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
-        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
+        ensureSellingUnitEnabled(validUnit, batch.unit2_enabled, batch.unit3_enabled);
 
-        const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
-        const delta = Math.round(qty * factor) * (adjustmentType === 'ADD' ? 1 : -1);
+        const factor = getUnitFactor(validUnit, batch.box_to_strip, batch.strip_to_tablet);
+        const adjustedBaseQty = validQty * factor;
+        if (!Number.isSafeInteger(adjustedBaseQty) || adjustedBaseQty <= 0) throw new Error('Stock adjustment quantity is too large or invalid.');
+        const delta = adjustedBaseQty * (validAdjustmentType === 'ADD' ? 1 : -1);
         const settings = getSettingsMap();
         if (batch.qty_base + delta < 0 && !settings.allowNegativeStock) {
           throw new Error(`Insufficient stock in batch ${batch.batch_number}. Available: ${batch.qty_base} base units.`);
         }
 
-        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base + ? WHERE id = ?').run(delta, batchId);
+        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base + ? WHERE id = ?').run(delta, validBatchId);
         const totalAfter = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
 
         tx.prepare(
@@ -1106,11 +1160,11 @@ export function createApiRouter(): express.Router {
            VALUES (?, ?, 'ADJUSTMENT', ?, ?, 'ADJUSTMENT', ?, ?, ?, ?)`
         ).run(
           batch.medicine_id,
-          batchId,
+          validBatchId,
           delta,
           totalAfter,
           batch.batch_number,
-          reason || `Manual ${adjustmentType} (${qty} ${unit})`,
+          reason || `Manual ${validAdjustmentType} (${validQty} ${validUnit})`,
           req.user!.id,
           new Date().toISOString()
         );
@@ -1120,7 +1174,7 @@ export function createApiRouter(): express.Router {
           req.user!.username,
           'STOCK_ADJUSTMENT',
           'batch',
-          batchId,
+          validBatchId,
           `${batch.med_name} (${batch.batch_number}): ${delta > 0 ? '+' : ''}${delta} base units. Reason: ${reason || '-'}`
         );
       });
@@ -1228,18 +1282,21 @@ export function createApiRouter(): express.Router {
     }
     const db = getDb();
     const date = getBusinessDate();
-    const existing = db.prepare('SELECT status FROM daily_sessions WHERE business_date = ?').get(date) as { status: string } | undefined;
-    if (existing) {
-      res.status(409).json({ error: existing.status === 'OPEN' ? 'Today is already open.' : 'Today has already been closed. Ask an Administrator to review the day.' });
-      return;
-    }
     const now = new Date().toISOString();
-    const result = db.prepare(
-      `INSERT INTO daily_sessions (business_date, opening_cash_paisas, opened_at, opened_by, opening_notes)
-       VALUES (?, ?, ?, ?, ?)`
-    ).run(date, openingCash, now, req.user!.id, String(req.body?.notes || '').trim());
-    writeAuditLog(db, req.user!.id, req.user!.username, 'OPEN_DAILY_SESSION', 'daily_session', Number(result.lastInsertRowid), `Opened ${date} with Rs. ${(openingCash / 100).toFixed(2)}`);
-    res.status(201).json({ ok: true, session: mapDailySession(db.prepare('SELECT * FROM daily_sessions WHERE id = ?').get(Number(result.lastInsertRowid)) as Record<string, unknown>) });
+    const sessionId = runInTransaction((tx) => {
+      const existing = tx.prepare('SELECT status FROM daily_sessions WHERE business_date = ?').get(date) as { status: string } | undefined;
+      if (existing) {
+        throw new Error(existing.status === 'OPEN' ? 'Today is already open.' : 'Today has already been closed. Ask an Administrator to review the day.');
+      }
+      const result = tx.prepare(
+        `INSERT INTO daily_sessions (business_date, opening_cash_paisas, opened_at, opened_by, opening_notes)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(date, openingCash, now, req.user!.id, String(req.body?.notes || '').trim());
+      const id = Number(result.lastInsertRowid);
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'OPEN_DAILY_SESSION', 'daily_session', id, `Opened ${date} with Rs. ${(openingCash / 100).toFixed(2)}`);
+      return id;
+    });
+    res.status(201).json({ ok: true, session: mapDailySession(db.prepare('SELECT * FROM daily_sessions WHERE id = ?').get(sessionId) as Record<string, unknown>) });
   });
 
   router.post('/daily-sessions/close', (req: AuthedRequest, res: Response) => {
@@ -1250,24 +1307,25 @@ export function createApiRouter(): express.Router {
     }
     const db = getDb();
     const date = getBusinessDate();
-    const row = db.prepare('SELECT * FROM daily_sessions WHERE business_date = ?').get(date) as Record<string, unknown> | undefined;
-    if (!row || row.status !== 'OPEN') {
-      res.status(409).json({ error: 'There is no open session to close.' });
-      return;
-    }
-    const movements = db.prepare(
-      `SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END),0) as net
-       FROM cashbook WHERE payment_method='CASH' AND created_at >= ?`
-    ).get(String(row.opened_at)) as { net: number };
-    const expected = Number(row.opening_cash_paisas) + Number(movements.net || 0);
-    const difference = actual - expected;
-    const now = new Date().toISOString();
-    db.prepare(
-      `UPDATE daily_sessions SET status='CLOSED', closing_expected_paisas=?, closing_actual_paisas=?,
-       closing_difference_paisas=?, closed_at=?, closed_by=?, closing_notes=? WHERE id=? AND status='OPEN'`
-    ).run(expected, actual, difference, now, req.user!.id, String(req.body?.notes || '').trim(), Number(row.id));
-    writeAuditLog(db, req.user!.id, req.user!.username, 'CLOSE_DAILY_SESSION', 'daily_session', Number(row.id), `Closed ${date}; expected Rs. ${(expected / 100).toFixed(2)}, counted Rs. ${(actual / 100).toFixed(2)}, difference Rs. ${(difference / 100).toFixed(2)}`);
-    res.json({ ok: true, expectedCashPaisas: expected, actualCashPaisas: actual, differencePaisas: difference });
+    const result = runInTransaction((tx) => {
+      const row = tx.prepare('SELECT * FROM daily_sessions WHERE business_date = ?').get(date) as Record<string, unknown> | undefined;
+      if (!row || row.status !== 'OPEN') throw new Error('There is no open session to close.');
+      const movements = tx.prepare(
+        `SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END),0) as net
+         FROM cashbook WHERE payment_method='CASH' AND created_at >= ?`
+      ).get(String(row.opened_at)) as { net: number };
+      const expected = Number(row.opening_cash_paisas) + Number(movements.net || 0);
+      const difference = actual - expected;
+      const now = new Date().toISOString();
+      const updated = tx.prepare(
+        `UPDATE daily_sessions SET status='CLOSED', closing_expected_paisas=?, closing_actual_paisas=?,
+         closing_difference_paisas=?, closed_at=?, closed_by=?, closing_notes=? WHERE id=? AND status='OPEN'`
+      ).run(expected, actual, difference, now, req.user!.id, String(req.body?.notes || '').trim(), Number(row.id));
+      if (Number(updated.changes) !== 1) throw new Error('The daily session changed before it could be closed. Refresh and try again.');
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'CLOSE_DAILY_SESSION', 'daily_session', Number(row.id), `Closed ${date}; expected Rs. ${(expected / 100).toFixed(2)}, counted Rs. ${(actual / 100).toFixed(2)}, difference Rs. ${(difference / 100).toFixed(2)}`);
+      return { expected, difference };
+    });
+    res.json({ ok: true, expectedCashPaisas: result.expected, actualCashPaisas: actual, differencePaisas: result.difference });
   });
 
   // --- POS SALE COMPLETION ---
@@ -1279,7 +1337,6 @@ export function createApiRouter(): express.Router {
       paymentMethod: PaymentMethod;
       paymentSplit?: { cashPaisas: number; cardPaisas: number; bankPaisas: number };
       notes?: string;
-      allowProfitOverride?: boolean;
       items: Array<{
         medicineId: number;
         unit: SellingUnit;
@@ -1292,6 +1349,40 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Cart is empty.' });
       return;
     }
+    if (body.items.length > 100 || !Number.isSafeInteger(body.customerId) || body.customerId <= 0) {
+      res.status(400).json({ error: 'The sale must contain a valid customer and no more than 100 items.' });
+      return;
+    }
+    if (!['CASH', 'CARD', 'BANK', 'CREDIT', 'SPLIT'].includes(String(body.paymentMethod))) {
+      res.status(400).json({ error: 'Invalid sale payment method.' });
+      return;
+    }
+    for (const item of body.items) {
+      if (!Number.isSafeInteger(item.medicineId) || item.medicineId <= 0 ||
+          !['TABLET', 'STRIP', 'BOX'].includes(String(item.unit)) ||
+          !Number.isSafeInteger(item.qty) || item.qty <= 0 ||
+          !Number.isSafeInteger(item.lineDiscountPaisas ?? 0) || Number(item.lineDiscountPaisas ?? 0) < 0) {
+        res.status(400).json({ error: 'Each sale item requires a valid medicine, selling unit, whole-number quantity, and non-negative whole-number discount.' });
+        return;
+      }
+    }
+    const paidInput = Number(body.paidPaisas ?? 0);
+    if (!Number.isSafeInteger(paidInput) || paidInput < 0) {
+      res.status(400).json({ error: 'Paid amount must be a non-negative whole-number amount in paisas.' });
+      return;
+    }
+    if (body.paymentMethod === 'CREDIT' && paidInput !== 0) {
+      res.status(400).json({ error: 'A credit-only sale cannot include a cash paid amount.' });
+      return;
+    }
+    if (body.paymentMethod === 'SPLIT') {
+      const split = body.paymentSplit;
+      if (!split || ![split.cashPaisas, split.cardPaisas, split.bankPaisas].every((value) => Number.isSafeInteger(value) && value >= 0) ||
+          split.cashPaisas + split.cardPaisas + split.bankPaisas !== paidInput) {
+        res.status(400).json({ error: 'Split payment amounts must be valid and add up exactly to the paid amount.' });
+        return;
+      }
+    }
 
     const activeSession = getDb().prepare("SELECT id FROM daily_sessions WHERE business_date = ? AND status = 'OPEN'").get(getBusinessDate());
     if (!activeSession) {
@@ -1300,9 +1391,9 @@ export function createApiRouter(): express.Router {
     }
 
     const settings = getSettingsMap();
-    const discountPercent = Math.max(0, Number(body.discountPercent || 0));
-    if (discountPercent > settings.maxDiscountPercent) {
-      res.status(400).json({ error: `Discount ${discountPercent}% exceeds configured maximum limit of ${settings.maxDiscountPercent}%.` });
+    const discountPercent = Number(body.discountPercent ?? 0);
+    if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > settings.maxDiscountPercent) {
+      res.status(400).json({ error: `Discount must be between 0% and the configured maximum of ${settings.maxDiscountPercent}%.` });
       return;
     }
 
@@ -1329,12 +1420,13 @@ export function createApiRouter(): express.Router {
           unitPricePaisas: number;
           lineDiscountPaisas: number;
           lineTotalPaisas: number;
+          lineTaxPaisas: number;
           cogsPaisas: number;
           allocations: Array<{ batchId: number; batchNumber: string; qtyBase: number; costPerBaseX100: number }>;
         }> = [];
 
         for (const item of body.items) {
-          if (!item.qty || item.qty <= 0) throw new Error('Item quantity must be greater than zero.');
+          if (!Number.isSafeInteger(item.qty) || item.qty <= 0) throw new Error('Item quantity must be a whole number greater than zero.');
           const med = tx.prepare('SELECT * FROM medicines WHERE id = ?').get(item.medicineId) as
             | {
                 id: number;
@@ -1358,13 +1450,19 @@ export function createApiRouter(): express.Router {
           const unitPricePaisas =
             item.unit === 'BOX' ? med.box_price_paisas : item.unit === 'STRIP' ? med.strip_price_paisas : med.tablet_price_paisas;
 
-          const rawLineTotal = Math.round(item.qty * unitPricePaisas);
-          const lineDiscountPaisas = Math.max(0, Math.min(rawLineTotal, Math.round(item.lineDiscountPaisas || 0)));
+          const rawLineTotal = item.qty * unitPricePaisas;
+          const lineDiscountPaisas = Number(item.lineDiscountPaisas ?? 0);
+          if (!Number.isSafeInteger(rawLineTotal) || rawLineTotal < 0 || lineDiscountPaisas > rawLineTotal) {
+            throw new Error(`Invalid price or discount for ${med.name}.`);
+          }
           const lineTotalPaisas = rawLineTotal - lineDiscountPaisas;
           const lineTaxPaisas = Math.round((lineTotalPaisas * med.tax_percent) / 100);
 
           subtotalPaisas += lineTotalPaisas;
           totalTaxPaisas += lineTaxPaisas;
+          if (!Number.isSafeInteger(subtotalPaisas) || !Number.isSafeInteger(totalTaxPaisas)) {
+            throw new Error('Sale total is too large to process safely.');
+          }
 
           // FEFO Batch Allocation
           const batchQuery = settings.allowExpiredSaleOverride
@@ -1397,6 +1495,7 @@ export function createApiRouter(): express.Router {
               costPerBaseX100: b.cost_per_base_x100,
             });
             itemCogsPaisas += Math.round((take * b.cost_per_base_x100) / 100);
+            if (!Number.isSafeInteger(itemCogsPaisas)) throw new Error(`Cost calculation is too large for ${med.name}.`);
             remainingToAllocate -= take;
           }
 
@@ -1416,12 +1515,14 @@ export function createApiRouter(): express.Router {
               costPerBaseX100: fallbackBatch.cost_per_base_x100,
             });
             itemCogsPaisas += Math.round((remainingToAllocate * fallbackBatch.cost_per_base_x100) / 100);
+            if (!Number.isSafeInteger(itemCogsPaisas)) throw new Error(`Cost calculation is too large for ${med.name}.`);
           }
 
-          if (lineTotalPaisas < itemCogsPaisas) {
+          if (settings.profitProtectionEnabled && lineTotalPaisas < itemCogsPaisas) {
             throw new Error(`Discount on ${med.name} is too high. Item total cannot be below actual purchase cost Rs. ${(itemCogsPaisas / 100).toFixed(2)}.`);
           }
           totalCogsPaisas += itemCogsPaisas;
+          if (!Number.isSafeInteger(totalCogsPaisas)) throw new Error('Sale cost total is too large to process safely.');
           preparedItems.push({
             medicineId: med.id,
             name: med.name,
@@ -1431,6 +1532,7 @@ export function createApiRouter(): express.Router {
             unitPricePaisas,
             lineDiscountPaisas,
             lineTotalPaisas,
+            lineTaxPaisas,
             cogsPaisas: itemCogsPaisas,
             allocations,
           });
@@ -1438,17 +1540,12 @@ export function createApiRouter(): express.Router {
 
         const invoiceDiscountPaisas = Math.round((subtotalPaisas * discountPercent) / 100);
         const grandTotalPaisas = Math.max(0, subtotalPaisas - invoiceDiscountPaisas + totalTaxPaisas);
-        if (subtotalPaisas - invoiceDiscountPaisas < totalCogsPaisas) {
+        if (!Number.isSafeInteger(grandTotalPaisas)) throw new Error('Sale grand total is too large to process safely.');
+        if (settings.profitProtectionEnabled && subtotalPaisas - invoiceDiscountPaisas < totalCogsPaisas) {
           throw new Error(`Bill discount is too high. Maximum safe bill discount is Rs. ${(Math.max(0, subtotalPaisas - totalCogsPaisas) / 100).toFixed(2)} before tax.`);
         }
 
-        if (settings.profitProtectionEnabled && grandTotalPaisas < totalCogsPaisas && !body.allowProfitOverride) {
-          throw new Error(
-            `Profit Protection triggered: Net bill (Rs. ${(grandTotalPaisas / 100).toFixed(2)}) is below cost of goods (Rs. ${(totalCogsPaisas / 100).toFixed(2)}).`
-          );
-        }
-
-        const paidInputPaisas = Math.max(0, Math.round(body.paidPaisas || 0));
+        const paidInputPaisas = paidInput;
         const appliedPaidPaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.min(grandTotalPaisas, paidInputPaisas);
         const changePaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.max(0, paidInputPaisas - grandTotalPaisas);
         const creditPaisas = Math.max(0, grandTotalPaisas - appliedPaidPaisas);
@@ -1512,10 +1609,10 @@ export function createApiRouter(): express.Router {
             .prepare(
               `INSERT INTO sale_items (
                 sale_id, medicine_id, unit, qty, qty_base, unit_price_paisas,
-                line_discount_paisas, line_total_paisas, cogs_paisas, returned_qty_base
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+                line_discount_paisas, line_total_paisas, tax_paisas, cogs_paisas, returned_qty_base
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
             )
-            .run(saleId, pi.medicineId, pi.unit, pi.qty, pi.qtyBase, pi.unitPricePaisas, pi.lineDiscountPaisas, pi.lineTotalPaisas, pi.cogsPaisas);
+            .run(saleId, pi.medicineId, pi.unit, pi.qty, pi.qtyBase, pi.unitPricePaisas, pi.lineDiscountPaisas, pi.lineTotalPaisas, pi.lineTaxPaisas, pi.cogsPaisas);
           const saleItemId = Number(siRes.lastInsertRowid);
 
           for (const alloc of pi.allocations) {
@@ -1677,6 +1774,10 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Select at least one item quantity to return.' });
       return;
     }
+    if (!['CASH', 'BANK', 'CUSTOMER_CREDIT'].includes(String(paymentMethod || 'CASH'))) {
+      res.status(400).json({ error: 'Invalid sales-return refund method.' });
+      return;
+    }
 
     try {
       const returnNo = runInTransaction((tx) => {
@@ -1700,12 +1801,16 @@ export function createApiRouter(): express.Router {
           qtyBase: number;
           unitPricePaisas: number;
           lineTotalPaisas: number;
+          taxPaisas: number;
           cogsReversedPaisas: number;
         }> = [];
 
         for (const reqItem of items) {
-          const qtyToReturn = Math.round(reqItem.returnQtyBase);
-          if (qtyToReturn <= 0) continue;
+          if (!Number.isSafeInteger(reqItem.saleItemId) || reqItem.saleItemId <= 0 ||
+              !Number.isSafeInteger(reqItem.returnQtyBase) || reqItem.returnQtyBase <= 0) {
+            throw new Error('Every return line must have a valid sale item and whole-number positive base-unit quantity.');
+          }
+          const qtyToReturn = reqItem.returnQtyBase;
 
           const si = tx
             .prepare(
@@ -1724,6 +1829,7 @@ export function createApiRouter(): express.Router {
                 unit_price_paisas: number;
                 line_total_paisas: number;
                 returned_qty_base: number;
+                tax_paisas: number;
                 box_to_strip: number;
                 strip_to_tablet: number;
               }
@@ -1738,7 +1844,14 @@ export function createApiRouter(): express.Router {
           // Proportional net value after invoice discount
           const effectiveLineTotal = Math.round((si.line_total_paisas * (100 - sale.discount_percent)) / 100);
           const returnLinePaisas = Math.round((effectiveLineTotal * qtyToReturn) / si.qty_base);
-          totalReturnValuePaisas += returnLinePaisas;
+          // Refund stored tax for the returned portion. Cumulative rounding ensures
+          // multiple partial returns refund exactly the original item tax.
+          const itemTaxPaisas = Number(si.tax_paisas || 0);
+          const taxBeforeReturn = Math.round((itemTaxPaisas * si.returned_qty_base) / si.qty_base);
+          const taxAfterReturn = Math.round((itemTaxPaisas * (si.returned_qty_base + qtyToReturn)) / si.qty_base);
+          const returnTaxPaisas = taxAfterReturn - taxBeforeReturn;
+          totalReturnValuePaisas += returnLinePaisas + returnTaxPaisas;
+          if (!Number.isSafeInteger(totalReturnValuePaisas)) throw new Error('Return total is too large to process safely.');
 
           // Restore exact batches in reverse allocation order
           const allocations = tx
@@ -1771,6 +1884,9 @@ export function createApiRouter(): express.Router {
             remToRestore -= restore;
           }
 
+          if (remToRestore !== 0) {
+            throw new Error(`Cannot safely complete this return for ${si.med_name}: the original sale is missing complete batch-allocation history. No return or refund was recorded.`);
+          }
           tx.prepare('UPDATE sale_items SET returned_qty_base = returned_qty_base + ? WHERE id = ?').run(qtyToReturn, si.id);
           retItemsToInsert.push({
             saleItemId: si.id,
@@ -1781,6 +1897,7 @@ export function createApiRouter(): express.Router {
             qtyBase: qtyToReturn,
             unitPricePaisas: Math.round(returnLinePaisas / qtyToReturn),
             lineTotalPaisas: returnLinePaisas,
+            taxPaisas: returnTaxPaisas,
             cogsReversedPaisas: reversedCogs,
           });
         }
@@ -1800,9 +1917,9 @@ export function createApiRouter(): express.Router {
 
         for (const ri of retItemsToInsert) {
           tx.prepare(
-            `INSERT INTO sales_return_items (sales_return_id, sale_item_id, medicine_id, batch_id, unit, qty, qty_base, unit_price_paisas, line_total_paisas, cogs_reversed_paisas)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          ).run(srId, ri.saleItemId, ri.medicineId, ri.batchId, ri.unit, ri.qty, ri.qtyBase, ri.unitPricePaisas, ri.lineTotalPaisas, ri.cogsReversedPaisas);
+            `INSERT INTO sales_return_items (sales_return_id, sale_item_id, medicine_id, batch_id, unit, qty, qty_base, unit_price_paisas, line_total_paisas, tax_paisas, cogs_reversed_paisas)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(srId, ri.saleItemId, ri.medicineId, ri.batchId, ri.unit, ri.qty, ri.qtyBase, ri.unitPricePaisas, ri.lineTotalPaisas, ri.taxPaisas, ri.cogsReversedPaisas);
         }
 
         // Update sale status without deleting original sale
@@ -1882,6 +1999,7 @@ export function createApiRouter(): express.Router {
             expiryDate: String(i.expiry_date),
             unit: String(i.unit),
             qty: Number(i.qty),
+            bonusQty: Number(i.bonus_qty || 0),
             qtyBase: Number(i.qty_base),
             unitCostPaisas: Number(i.unit_cost_paisas),
             discountPaisas: Number(i.discount_paisas),
@@ -1912,6 +2030,10 @@ export function createApiRouter(): express.Router {
         unit: SellingUnit;
         qty: number;
         unitCostPaisas: number;
+        pricingMode?: 'AUTO' | 'MANUAL';
+        discountPercent?: number;
+        extraDiscountPercent?: number;
+        bonusQty?: number;
         discountPaisas?: number;
         taxPaisas?: number;
       }>;
@@ -1925,25 +2047,69 @@ export function createApiRouter(): express.Router {
     try {
       const purchaseNo = runInTransaction((tx) => {
         const purchaseDate = body.purchaseDate || getBusinessDate();
+        const isValidDateOnly = (value: string) => {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+          const timestamp = Date.parse(`${value}T00:00:00Z`);
+          return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+        };
         const nowIso = new Date().toISOString();
         const nextSeq = ((tx.prepare('SELECT COALESCE(MAX(id), 0) as m FROM purchases').get() as { m: number }).m || 0) + 1;
         const pNo = `PUR-${purchaseDate.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
 
+        if (!isValidDateOnly(purchaseDate)) {
+          throw new Error('Purchase date must be a valid YYYY-MM-DD date.');
+        }
         let subtotalPaisas = 0;
         for (const it of body.items) {
-          if (!it.batchNumber?.trim() || !it.expiryDate || it.qty <= 0) {
-            throw new Error('Every purchase item requires a batch number, expiry date, and positive quantity.');
+          const qty = Number(it.qty);
+          const bonusQty = Number(it.bonusQty ?? 0);
+          const unitCost = Number(it.unitCostPaisas);
+          const pricingMode = it.pricingMode || 'MANUAL';
+          const discountPercent = Number(it.discountPercent ?? 0);
+          const extraDiscountPercent = Number(it.extraDiscountPercent ?? 0);
+          const lineTax = Number(it.taxPaisas || 0);
+          const expiry = String(it.expiryDate || '');
+          if (!Number.isSafeInteger(Number(it.medicineId)) || Number(it.medicineId) <= 0 ||
+              !it.batchNumber?.trim() || it.batchNumber.trim().length > 80 ||
+              !isValidDateOnly(expiry) ||
+              !Number.isSafeInteger(qty) || qty <= 0 ||
+              !Number.isSafeInteger(bonusQty) || bonusQty < 0 || !Number.isSafeInteger(qty + bonusQty) ||
+              !Number.isSafeInteger(unitCost) || unitCost < 0 ||
+              !['AUTO', 'MANUAL'].includes(pricingMode) ||
+              !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 ||
+              !Number.isFinite(extraDiscountPercent) || extraDiscountPercent < 0 || extraDiscountPercent > 100 ||
+              !Number.isSafeInteger(lineTax) || lineTax < 0) {
+            throw new Error('Every purchase item requires a valid medicine, batch, expiry date, whole-number paid/bonus quantities, and valid prices and discounts.');
           }
-          subtotalPaisas += Math.round(it.qty * it.unitCostPaisas) - Math.round(it.discountPaisas || 0) + Math.round(it.taxPaisas || 0);
+          const amounts = calculatePurchaseLineAmounts({
+            qty,
+            bonusQty,
+            unitCostPaisas: unitCost,
+            pricingMode,
+            discountPercent,
+            extraDiscountPercent,
+            manualDiscountPaisas: Number(it.discountPaisas || 0),
+            taxPaisas: lineTax,
+          });
+          subtotalPaisas += amounts.lineTotalPaisas;
+          if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('Purchase total is too large.');
         }
 
-        const headerDiscount = Math.max(0, Math.round(body.discountPaisas || 0));
+        const headerDiscount = Number(body.discountPaisas || 0);
+        if (!Number.isSafeInteger(headerDiscount) || headerDiscount < 0 || headerDiscount > subtotalPaisas) {
+          throw new Error('Purchase invoice discount must be a valid amount not exceeding the subtotal.');
+        }
         // Section 236H is recorded as a separate invoice-level advance-tax charge.
         // It is not added to medicine batch cost; only the supplier invoice total includes it.
-        const headerTax = Math.max(0, Math.round(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0));
-        const totalPaisas = Math.max(0, subtotalPaisas - headerDiscount + headerTax);
+        const headerTax = Number(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0);
+        if (!Number.isSafeInteger(headerTax) || headerTax < 0) throw new Error('Invoice tax must be a valid non-negative amount.');
+        const totalPaisas = subtotalPaisas - headerDiscount + headerTax;
+        if (!Number.isSafeInteger(totalPaisas) || totalPaisas < 0) throw new Error('Purchase invoice total is invalid.');
         const payMethod = body.paymentMethod || 'CASH';
-        const paidPaisas = payMethod === 'CREDIT' ? 0 : Math.min(totalPaisas, Math.max(0, Math.round(body.paidPaisas || 0)));
+        if (!['CASH', 'BANK', 'CREDIT'].includes(payMethod)) throw new Error('Invalid purchase payment method.');
+        const requestedPaid = Number(body.paidPaisas || 0);
+        if (!Number.isSafeInteger(requestedPaid) || requestedPaid < 0) throw new Error('Paid amount must be a valid non-negative amount.');
+        const paidPaisas = payMethod === 'CREDIT' ? 0 : Math.min(totalPaisas, requestedPaid);
 
         const pRes = tx
           .prepare(
@@ -1976,23 +2142,54 @@ export function createApiRouter(): express.Router {
           if (!med) throw new Error(`Medicine #${it.medicineId} not found.`);
           ensureSellingUnitEnabled(it.unit, med.unit2_enabled, med.unit3_enabled);
 
+          if (!['TABLET', 'STRIP', 'BOX'].includes(String(it.unit))) {
+            throw new Error(`Invalid selling unit for medicine #${it.medicineId}.`);
+          }
           const factor = getUnitFactor(it.unit, med.box_to_strip, med.strip_to_tablet);
-          const qtyBase = Math.round(it.qty * factor);
-          const lineNetCost = Math.round(it.qty * it.unitCostPaisas) - Math.round(it.discountPaisas || 0) + Math.round(it.taxPaisas || 0);
-          const costPerBaseX100 = Math.round((lineNetCost * 100) / qtyBase);
+          const bonusQty = Number(it.bonusQty ?? 0);
+          const receivedQty = Number(it.qty) + bonusQty;
+          const qtyBase = Math.round(receivedQty * factor);
+          if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase received base quantity is invalid.');
+          const pricingMode = it.pricingMode || 'MANUAL';
+          const amounts = calculatePurchaseLineAmounts({
+            qty: Number(it.qty),
+            bonusQty,
+            unitCostPaisas: Number(it.unitCostPaisas),
+            pricingMode,
+            discountPercent: Number(it.discountPercent ?? 0),
+            extraDiscountPercent: Number(it.extraDiscountPercent ?? 0),
+            manualDiscountPaisas: Number(it.discountPaisas || 0),
+            taxPaisas: Number(it.taxPaisas || 0),
+          });
+          const totalDiscount = amounts.discountPaisas;
+          const lineNetCost = amounts.lineTotalPaisas;
+          const costPerBaseX100 = Math.round((lineNetCost / qtyBase) * 100);
+          const purchaseCostPerBoxPaisas = Math.round((lineNetCost / qtyBase) * med.box_to_strip * med.strip_to_tablet);
+          if (!Number.isSafeInteger(costPerBaseX100) || !Number.isSafeInteger(purchaseCostPerBoxPaisas)) {
+            throw new Error('Calculated stock purchase cost is too large.');
+          }
 
           // Create or add to batch (never overwrite historical unrelated batches)
           const existingBatch = tx
-            .prepare('SELECT id, qty_base FROM medicine_batches WHERE medicine_id = ? AND batch_number = ?')
-            .get(it.medicineId, it.batchNumber.trim()) as { id: number; qty_base: number } | undefined;
+            .prepare('SELECT id, qty_base, expiry_date, cost_per_base_x100 FROM medicine_batches WHERE medicine_id = ? AND batch_number = ?')
+            .get(it.medicineId, it.batchNumber.trim()) as
+              | { id: number; qty_base: number; expiry_date: string; cost_per_base_x100: number }
+              | undefined;
 
           let batchId: number;
           if (existingBatch) {
+            // A batch's historical cost and expiry must never be overwritten by
+            // a later invoice. Refuse mismatched entries instead of corrupting COGS.
+            if (existingBatch.expiry_date !== it.expiryDate ||
+                Number(existingBatch.cost_per_base_x100) !== costPerBaseX100) {
+              throw new Error(
+                `Batch ${it.batchNumber.trim()} already exists for this medicine with a different expiry or unit cost. Use the original values or correct the batch separately; no stock was changed.`
+              );
+            }
             batchId = existingBatch.id;
             tx.prepare(
-              `UPDATE medicine_batches SET qty_base = qty_base + ?, initial_qty_base = initial_qty_base + ?,
-               expiry_date = ?, purchase_cost_paisas = ?, cost_per_base_x100 = ?, status = 'ACTIVE' WHERE id = ?`
-            ).run(qtyBase, qtyBase, it.expiryDate, Math.round(it.unitCostPaisas), costPerBaseX100, batchId);
+              `UPDATE medicine_batches SET qty_base = qty_base + ?, initial_qty_base = initial_qty_base + ?, status = 'ACTIVE' WHERE id = ?`
+            ).run(qtyBase, qtyBase, batchId);
           } else {
             const bRes = tx
               .prepare(
@@ -2006,7 +2203,7 @@ export function createApiRouter(): express.Router {
                 it.batchNumber.trim(),
                 it.mfgDate || '',
                 it.expiryDate,
-                Math.round(it.unitCostPaisas),
+                purchaseCostPerBoxPaisas,
                 costPerBaseX100,
                 qtyBase,
                 qtyBase,
@@ -2020,8 +2217,8 @@ export function createApiRouter(): express.Router {
           tx.prepare(
             `INSERT INTO purchase_items (
               purchase_id, medicine_id, batch_id, batch_number, mfg_date, expiry_date,
-              unit, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, line_total_paisas
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              unit, qty, bonus_qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, line_total_paisas
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(
             purchaseId,
             it.medicineId,
@@ -2031,9 +2228,10 @@ export function createApiRouter(): express.Router {
             it.expiryDate,
             it.unit,
             it.qty,
+            bonusQty,
             qtyBase,
             Math.round(it.unitCostPaisas),
-            Math.round(it.discountPaisas || 0),
+            totalDiscount,
             Math.round(it.taxPaisas || 0),
             lineNetCost
           );
@@ -2045,7 +2243,7 @@ export function createApiRouter(): express.Router {
           tx.prepare(
             `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
              VALUES (?, ?, 'PURCHASE', ?, ?, 'PURCHASE', ?, ?, ?, ?)`
-          ).run(it.medicineId, batchId, qtyBase, medBalance, pNo, `Purchased ${it.qty} ${it.unit} (${it.batchNumber})`, req.user!.id, nowIso);
+          ).run(it.medicineId, batchId, qtyBase, medBalance, pNo, `Purchased ${it.qty} ${it.unit} + ${bonusQty} bonus (${it.batchNumber})`, req.user!.id, nowIso);
         }
 
         // Supplier ledger credit (payable accrued)
@@ -2098,7 +2296,7 @@ export function createApiRouter(): express.Router {
         if (items.length !== itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
         const submitted = new Map<number, number>();
         for (const entry of itemCosts) {
-          if (!Number.isInteger(entry.itemId) || !Number.isFinite(entry.unitCostPaisas) || entry.unitCostPaisas < 0) {
+          if (!Number.isSafeInteger(entry.itemId) || entry.itemId <= 0 || !Number.isSafeInteger(entry.unitCostPaisas) || entry.unitCostPaisas < 0) {
             throw new Error('Every purchase price must be a valid non-negative amount.');
           }
           submitted.set(entry.itemId, Math.round(entry.unitCostPaisas));
@@ -2127,7 +2325,7 @@ export function createApiRouter(): express.Router {
           const qtyBase = Number(item.qty_base);
           if (qtyBase <= 0) throw new Error('Invalid stock quantity on this purchase line.');
           const lineTotal = Math.round(Number(item.qty) * newUnitCost) - Number(item.discount_paisas) + Number(item.tax_paisas);
-          if (lineTotal < 0) throw new Error('The updated line total cannot be negative.');
+          if (!Number.isSafeInteger(lineTotal) || lineTotal < 0) throw new Error('The updated line total is invalid or too large.');
           tx.prepare('UPDATE purchase_items SET unit_cost_paisas = ?, line_total_paisas = ? WHERE id = ?').run(newUnitCost, lineTotal, itemId);
 
           const batchCost = tx.prepare(
@@ -2145,8 +2343,10 @@ export function createApiRouter(): express.Router {
           tx.prepare('UPDATE medicine_batches SET purchase_cost_paisas = ?, cost_per_base_x100 = ? WHERE id = ?')
             .run(avgBoxCost, avgCostPerBaseX100, batchId);
           subtotalPaisas += lineTotal;
+          if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('The corrected purchase subtotal is too large.');
         }
         const totalPaisas = Math.max(0, subtotalPaisas - purchase.discount_paisas + purchase.tax_paisas);
+        if (!Number.isSafeInteger(totalPaisas)) throw new Error('The corrected purchase total is too large.');
         if (totalPaisas < purchase.paid_paisas) {
           throw new Error('The corrected bill total is below the amount already paid. Record or correct the supplier payment first.');
         }
@@ -2201,10 +2401,20 @@ export function createApiRouter(): express.Router {
       refundReceivedPaisas?: number;
       reason?: string;
     };
-    if (!supplierId || !batchId || !unit || !qty || qty <= 0) {
-      res.status(400).json({ error: 'Supplier, batch, unit, and positive return quantity are required.' });
+    if (!Number.isSafeInteger(supplierId) || Number(supplierId) <= 0 ||
+        !Number.isSafeInteger(batchId) || Number(batchId) <= 0 ||
+        !['TABLET', 'STRIP', 'BOX'].includes(String(unit)) ||
+        !Number.isSafeInteger(qty) || Number(qty) <= 0 ||
+        !Number.isSafeInteger(refundReceivedPaisas ?? 0) || Number(refundReceivedPaisas ?? 0) < 0) {
+      res.status(400).json({ error: 'Supplier, batch, selling unit, whole-number positive quantity, and valid refund amount are required.' });
       return;
     }
+
+    const validSupplierId = Number(supplierId);
+    const validBatchId = Number(batchId);
+    const validUnit = unit as SellingUnit;
+    const validQty = Number(qty);
+    const validRefundReceivedPaisas = Number(refundReceivedPaisas ?? 0);
 
     try {
       const returnNo = runInTransaction((tx) => {
@@ -2213,7 +2423,7 @@ export function createApiRouter(): express.Router {
             `SELECT b.*, m.box_to_strip, m.strip_to_tablet, m.name as med_name
              FROM medicine_batches b JOIN medicines m ON b.medicine_id = m.id WHERE b.id = ?`
           )
-          .get(batchId) as
+          .get(validBatchId) as
           | {
               id: number;
               medicine_id: number;
@@ -2221,6 +2431,7 @@ export function createApiRouter(): express.Router {
               qty_base: number;
               cost_per_base_x100: number;
               purchase_id: number | null;
+              supplier_id: number | null;
               box_to_strip: number;
               strip_to_tablet: number;
               unit2_enabled: number;
@@ -2229,10 +2440,28 @@ export function createApiRouter(): express.Router {
             }
           | undefined;
         if (!batch) throw new Error('Batch not found.');
-        ensureSellingUnitEnabled(unit, batch.unit2_enabled, batch.unit3_enabled);
+        ensureSellingUnitEnabled(validUnit, batch.unit2_enabled, batch.unit3_enabled);
 
-        const factor = getUnitFactor(unit, batch.box_to_strip, batch.strip_to_tablet);
-        const qtyBase = Math.round(qty * factor);
+        // The current return form identifies a batch, not an individual purchase line.
+        // If the same batch was sourced from multiple suppliers, block the return
+        // rather than crediting the wrong supplier's account.
+        const batchSuppliers = tx.prepare(
+          'SELECT DISTINCT p.supplier_id FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id WHERE pi.batch_id = ?'
+        ).all(validBatchId) as Array<{ supplier_id: number }>;
+        if (batchSuppliers.length > 1) {
+          throw new Error(`Batch ${batch.batch_number} was purchased from multiple suppliers. Select a batch with a single supplier; no stock or supplier balance was changed.`);
+        }
+        const originalSupplierId = batchSuppliers[0]?.supplier_id ?? batch.supplier_id;
+        if (originalSupplierId == null) {
+          throw new Error(`The supplier for batch ${batch.batch_number} cannot be verified. No purchase return was recorded.`);
+        }
+        if (Number(originalSupplierId) !== validSupplierId) {
+          throw new Error(`Batch ${batch.batch_number} belongs to a different supplier. Select the supplier recorded on the original purchase.`);
+        }
+
+        const factor = getUnitFactor(validUnit, batch.box_to_strip, batch.strip_to_tablet);
+        const qtyBase = validQty * factor;
+        if (!Number.isSafeInteger(qtyBase) || qtyBase <= 0) throw new Error('Purchase return base quantity is invalid.');
         if (qtyBase > batch.qty_base) {
           throw new Error(`Cannot return ${qtyBase} base units; batch ${batch.batch_number} only has ${batch.qty_base}.`);
         }
@@ -2243,34 +2472,34 @@ export function createApiRouter(): express.Router {
         const rNo = `PRET-${todayStr.slice(0, 4)}-${String(nextSeq).padStart(4, '0')}`;
 
         const totalPaisas = Math.round((qtyBase * batch.cost_per_base_x100) / 100);
-        const cashRefund = Math.min(totalPaisas, Math.max(0, Math.round(refundReceivedPaisas || 0)));
+        const cashRefund = Math.min(totalPaisas, Math.max(0, validRefundReceivedPaisas));
 
         const prRes = tx
           .prepare(
             `INSERT INTO purchase_returns (return_no, purchase_id, supplier_id, return_date, total_paisas, refund_received_paisas, reason, user_id, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(rNo, batch.purchase_id, supplierId, todayStr, totalPaisas, cashRefund, reason || 'Return to supplier', req.user!.id, nowIso);
+          .run(rNo, batch.purchase_id, validSupplierId, todayStr, totalPaisas, cashRefund, reason || 'Return to supplier', req.user!.id, nowIso);
         const prId = Number(prRes.lastInsertRowid);
 
         tx.prepare(
           `INSERT INTO purchase_return_items (purchase_return_id, medicine_id, batch_id, unit, qty, qty_base, unit_cost_paisas, line_total_paisas)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(prId, batch.medicine_id, batchId, unit, qty, qtyBase, Math.round(totalPaisas / qty), totalPaisas);
+        ).run(prId, batch.medicine_id, validBatchId, validUnit, validQty, qtyBase, Math.round(totalPaisas / validQty), totalPaisas);
 
-        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base - ? WHERE id = ?').run(qtyBase, batchId);
+        tx.prepare('UPDATE medicine_batches SET qty_base = qty_base - ? WHERE id = ?').run(qtyBase, validBatchId);
         const medBal = (tx.prepare('SELECT COALESCE(SUM(qty_base), 0) as t FROM medicine_batches WHERE medicine_id = ?').get(batch.medicine_id) as { t: number }).t;
 
         tx.prepare(
           `INSERT INTO stock_movements (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, notes, user_id, created_at)
            VALUES (?, ?, 'PURCHASE_RETURN', ?, ?, 'PURCHASE_RETURN', ?, ?, ?, ?)`
-        ).run(batch.medicine_id, batchId, -qtyBase, medBal, rNo, `Returned ${qty} ${unit} (${batch.batch_number}) to supplier`, req.user!.id, nowIso);
+        ).run(batch.medicine_id, batchId, -qtyBase, medBal, rNo, `Returned ${validQty} ${validUnit} (${batch.batch_number}) to supplier`, req.user!.id, nowIso);
 
         // Debit supplier payable (reduces what we owe)
         tx.prepare(
           `INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, debit_paisas, credit_paisas, reference_type, reference_id, notes, user_id, created_at)
            VALUES (?, ?, 'RETURN_DEBIT', ?, 0, 'PURCHASE_RETURN', ?, ?, ?, ?)`
-        ).run(`SUP-${rNo}`, supplierId, totalPaisas, rNo, `Purchase return ${rNo} (${batch.med_name})`, req.user!.id, nowIso);
+        ).run(`SUP-${rNo}`, validSupplierId, totalPaisas, rNo, `Purchase return ${rNo} (${batch.med_name})`, req.user!.id, nowIso);
 
         if (cashRefund > 0) {
           tx.prepare(
