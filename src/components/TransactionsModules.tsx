@@ -150,19 +150,23 @@ export function TransactionsModules({
   const searchRef = useRef<HTMLInputElement>(null);
   const purchaseFormRef = useRef<HTMLFormElement>(null);
   const loadRequestId = useRef(0);
+  const loadController = useRef<AbortController | null>(null);
 
   const loadData = async () => {
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
     const requestId = ++loadRequestId.current;
     setErr('');
     try {
     if (mode === 'purchases') {
       // Purchase entry/history does not need to download the sales ledger.
       const [pList, prList, meds, supps, bats] = await Promise.all([
-        apiFetch<Purchase[]>('/api/purchases'),
-        apiFetch<PurchaseReturn[]>('/api/purchase-returns'),
-        apiFetch<Medicine[]>('/api/medicines'),
-        apiFetch<Supplier[]>('/api/suppliers'),
-        apiFetch<MedicineBatch[]>('/api/batches'),
+        apiFetch<Purchase[]>('/api/purchases', { signal: controller.signal }),
+        apiFetch<PurchaseReturn[]>('/api/purchase-returns', { signal: controller.signal }),
+        apiFetch<Medicine[]>('/api/medicines', { signal: controller.signal }),
+        apiFetch<Supplier[]>('/api/suppliers', { signal: controller.signal }),
+        apiFetch<MedicineBatch[]>('/api/batches', { signal: controller.signal }),
       ]);
       if (requestId !== loadRequestId.current) return;
       setPurchases(pList);
@@ -186,8 +190,8 @@ export function TransactionsModules({
 
     // Sales History only needs the sales ledger, returns and the selected invoice.
     const [sList, srList] = await Promise.all([
-      apiFetch<Sale[]>('/api/sales'),
-      apiFetch<SalesReturn[]>('/api/sales-returns'),
+      apiFetch<Sale[]>('/api/sales', { signal: controller.signal }),
+      apiFetch<SalesReturn[]>('/api/sales-returns', { signal: controller.signal }),
     ]);
     if (requestId !== loadRequestId.current) return;
     setSales(sList);
@@ -200,7 +204,7 @@ export function TransactionsModules({
 
     const detailId = selectedSaleId || sList[0]?.id;
     if (detailId) {
-      const d = await apiFetch<Sale>(`/api/sales/${detailId}`);
+      const d = await apiFetch<Sale>(`/api/sales/${detailId}`, { signal: controller.signal });
       if (requestId !== loadRequestId.current) return;
       setSaleDetail(d);
       if (!retSaleId) {
@@ -211,13 +215,13 @@ export function TransactionsModules({
       setSaleDetail(null);
     }
     } catch (error) {
-      if (requestId === loadRequestId.current) setErr((error as Error).message || 'Could not load transaction data.');
+      if (!controller.signal.aborted && requestId === loadRequestId.current) setErr((error as Error).message || 'Could not load transaction data.');
     }
   };
 
   useEffect(() => {
     void loadData();
-    return () => { loadRequestId.current += 1; };
+    return () => { loadRequestId.current += 1; loadController.current?.abort(); };
   }, [mode, selectedSaleId]);
 
   useEffect(() => {
