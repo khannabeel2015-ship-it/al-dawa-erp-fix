@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitFactor, getLargestUnitFactor, getBusinessDateString } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getBusinessDateString } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
@@ -25,9 +25,13 @@ interface TransactionsModulesProps {
 }
 
 function getPurchaseUnitCostRupees(medicine: Medicine, unit: SellingUnit): string {
-  const largestFactor = Math.max(1, getLargestUnitFactor(medicine));
-  const selectedFactor = Math.max(1, getUnitFactor(medicine, unit));
-  return ((medicine.purchasePricePaisas * selectedFactor) / largestFactor / 100).toFixed(2);
+  // Purchase discount starts from the saved retail price for the selected unit.
+  const retailPricePaisas = unit === 'BOX'
+    ? medicine.boxPricePaisas
+    : unit === 'STRIP'
+      ? medicine.stripPricePaisas
+      : medicine.tabletPricePaisas;
+  return (Math.max(0, Number(retailPricePaisas) || 0) / 100).toFixed(2);
 }
 
 type PurchasePricingMode = 'AUTO' | 'MANUAL';
@@ -121,6 +125,9 @@ export function TransactionsModules({
   const [purPaidRupees, setPurPaidRupees] = useState('');
   const [pur236HRupees, setPur236HRupees] = useState('0');
   const [purItems, setPurItems] = useState<PurchaseEntryItem[]>([]);
+  const [purchaseMedicineSearch, setPurchaseMedicineSearch] = useState<Record<number, string>>({});
+  const [purchaseSearchOpen, setPurchaseSearchOpen] = useState<number | null>(null);
+  const [purchaseSearchActiveIndex, setPurchaseSearchActiveIndex] = useState(0);
   const updatePurchaseItem = (index: number, patch: Partial<PurchaseEntryItem>) => {
     setPurItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   };
@@ -935,15 +942,15 @@ export function TransactionsModules({
           <form
             ref={purchaseFormRef}
             onSubmit={handleCreatePurchase}
-            className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col"
+            className="bg-white border border-[#E2E8F0] rounded-xl shadow-2xl w-full max-w-6xl max-h-[94vh] flex flex-col"
           >
-            <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#172B4D]">New Supplier Purchase Bill</h3>
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex items-center justify-between bg-white rounded-t-xl">
+              <div><h3 className="text-sm font-bold text-[#172B4D]">New Purchase</h3><p className="text-[10px] text-[#64748B] mt-0.5">Quick medicine search · automatic retail discount · editable invoice lines</p></div>
               <button type="button" onClick={() => setShowNewPurchase(false)} className="text-xs text-[#64748B] cursor-pointer">
                 Close (Esc)
               </button>
             </div>
-            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+            <div className="px-5 py-4 overflow-y-auto space-y-4 text-xs">
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <div>
                   <label className="block font-semibold mb-1">Supplier</label>
@@ -993,7 +1000,7 @@ export function TransactionsModules({
                 <div className="flex items-center justify-between">
                   <div>
                     <span className="font-semibold text-[#172B4D]">Medicine Batch Items</span>
-                    <p className="text-[10px] text-[#64748B]">TP discount is applied first; extra discount is applied to the reduced price. Bonus quantity adds stock without increasing the supplier bill.</p>
+                    <p className="text-[10px] text-[#64748B]">Retail price loads from Add Medicines for the selected unit. The default 14.5% discount is applied first; extra discount is applied afterwards. Bonus quantity adds stock without increasing the supplier bill.</p>
                   </div>
                   <button
                     type="button"
@@ -1021,19 +1028,77 @@ export function TransactionsModules({
                       <div className="grid grid-cols-12 gap-2 items-end">
                         <label className="col-span-4 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Medicine</span>
-                          <select
-                            value={it.medicineId}
-                            onChange={(e) => {
-                              const selected = medicines.find((m) => m.id === Number(e.target.value));
-                              if (selected) {
-                                const defaults = createPurchaseEntryItem(selected, getEnabledUnits(selected).slice(-1)[0]);
-                                updatePurchaseItem(idx, { ...defaults, medicineId: e.target.value, batchNumber: it.batchNumber, expiryDate: it.expiryDate, qty: it.qty });
-                              }
-                            }}
-                            className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
-                          >
-                            {medicines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                          </select>
+                          <div className="relative">
+                            <input
+                              value={purchaseMedicineSearch[idx] ?? med?.name ?? ''}
+                              placeholder="Type 2+ letters to search..."
+                              autoComplete="off"
+                              onFocus={() => {
+                                setPurchaseSearchOpen(idx);
+                                setPurchaseSearchActiveIndex(0);
+                                setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                              }}
+                              onChange={(e) => {
+                                setPurchaseMedicineSearch((current) => ({ ...current, [idx]: e.target.value }));
+                                setPurchaseSearchOpen(idx);
+                                setPurchaseSearchActiveIndex(0);
+                              }}
+                              onBlur={() => {
+                                setPurchaseSearchOpen((current) => current === idx ? null : current);
+                                setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                              }}
+                              onKeyDown={(e) => {
+                                const q = (purchaseMedicineSearch[idx] || '').trim().toLowerCase();
+                                const matches = q.length >= 2 ? medicines.filter((m) =>
+                                  [m.name, m.genericName, m.brand, m.barcode].some((value) => (value || '').toLowerCase().includes(q))
+                                ).slice(0, 8) : [];
+                                if (e.key === 'ArrowDown' && matches.length) {
+                                  e.preventDefault();
+                                  setPurchaseSearchActiveIndex((current) => Math.min(current + 1, matches.length - 1));
+                                } else if (e.key === 'ArrowUp' && matches.length) {
+                                  e.preventDefault();
+                                  setPurchaseSearchActiveIndex((current) => Math.max(0, current - 1));
+                                } else if (e.key === 'Enter' && matches.length) {
+                                  e.preventDefault();
+                                  const selected = matches[purchaseSearchActiveIndex] || matches[0];
+                                  const defaults = createPurchaseEntryItem(selected, getEnabledUnits(selected).slice(-1)[0]);
+                                  updatePurchaseItem(idx, { ...defaults, medicineId: String(selected.id), batchNumber: it.batchNumber, expiryDate: it.expiryDate, qty: it.qty });
+                                  setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                  setPurchaseSearchOpen(null);
+                                } else if (e.key === 'Escape') {
+                                  setPurchaseSearchOpen(null);
+                                  setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                }
+                              }}
+                              className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
+                            />
+                            {purchaseSearchOpen === idx && (purchaseMedicineSearch[idx] || '').trim().length >= 2 && (
+                              <div className="absolute z-50 left-0 right-0 top-full mt-1 max-h-56 overflow-y-auto rounded-md border border-[#CBD5E1] bg-white shadow-xl">
+                                {medicines.filter((m) =>
+                                  [m.name, m.genericName, m.brand, m.barcode].some((value) => (value || '').toLowerCase().includes((purchaseMedicineSearch[idx] || '').trim().toLowerCase()))
+                                ).slice(0, 8).map((match, matchIndex) => (
+                                  <button
+                                    key={match.id}
+                                    type="button"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => {
+                                      const defaults = createPurchaseEntryItem(match, getEnabledUnits(match).slice(-1)[0]);
+                                      updatePurchaseItem(idx, { ...defaults, medicineId: String(match.id), batchNumber: it.batchNumber, expiryDate: it.expiryDate, qty: it.qty });
+                                      setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                      setPurchaseSearchOpen(null);
+                                    }}
+                                    className={`w-full text-left px-3 py-2 border-b border-[#F1F5F9] last:border-0 hover:bg-[#EFF6FF] ${matchIndex === purchaseSearchActiveIndex ? 'bg-[#EFF6FF]' : 'bg-white'}`}
+                                  >
+                                    <span className="block font-semibold text-[#172B4D]">{match.name}</span>
+                                    <span className="block text-[10px] text-[#64748B]">{[match.genericName, match.brand, match.barcode].filter(Boolean).join(' · ') || 'Medicine'}</span>
+                                  </button>
+                                ))}
+                                {medicines.filter((m) =>
+                                  [m.name, m.genericName, m.brand, m.barcode].some((value) => (value || '').toLowerCase().includes((purchaseMedicineSearch[idx] || '').trim().toLowerCase()))
+                                ).length === 0 && <div className="px-3 py-3 text-[11px] text-[#64748B]">No matching medicine found.</div>}
+                              </div>
+                            )}
+                          </div>
                         </label>
                         <label className="col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Batch #</span>
@@ -1066,11 +1131,11 @@ export function TransactionsModules({
                       </div>
                       <div className="grid grid-cols-12 gap-2 items-end">
                         <label className="col-span-2 block">
-                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'TP / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'Retail / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
                           <input type="number" min={0} step="0.01" value={it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees} onChange={(e) => updatePurchaseItem(idx, it.pricingMode === 'AUTO' ? { tpRupees: e.target.value } : { manualCostRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
                         <label className="col-span-2 block">
-                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">TP discount %</span>
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Retail discount %</span>
                           <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.discountPercent} onChange={(e) => updatePurchaseItem(idx, { discountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
                         </label>
                         <label className="col-span-2 block">
@@ -1088,7 +1153,7 @@ export function TransactionsModules({
                             onChange={(e) => updatePurchaseItem(idx, e.target.value === 'MANUAL' ? { pricingMode: 'MANUAL', manualCostRupees: manualDefault } : { pricingMode: 'AUTO' })}
                             className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
                           >
-                            <option value="AUTO">Auto from TP</option>
+                            <option value="AUTO">Auto from retail</option>
                             <option value="MANUAL">Enter manually</option>
                           </select>
                         </label>
@@ -1139,7 +1204,9 @@ export function TransactionsModules({
                 )}
               </div>
             </div>
-            <div className="px-5 py-3 border-t border-[#E2E8F0] flex justify-end gap-2">
+            <div className="px-5 py-3 border-t border-[#E2E8F0] flex justify-between items-center gap-2 bg-white rounded-b-xl">
+              <span className="text-[10px] text-[#64748B]">Enter selects a medicine · Ctrl+S saves purchase</span>
+              <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setShowNewPurchase(false)}
@@ -1153,6 +1220,7 @@ export function TransactionsModules({
               >
                 Save Purchase (Ctrl+S)
               </button>
+              </div>
             </div>
           </form>
         </div>
