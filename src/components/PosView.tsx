@@ -204,7 +204,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   }, [paymentMethod, paidRupees, splitCash, splitCard, splitBank, baseGrandTotalPaisas]);
 
   const safeCashDiscountPaisas = Math.min(
-    Math.max(0, subtotalPaisas - discountPaisas - estimatedCogsPaisas),
+    settings.profitProtectionEnabled ? Math.max(0, subtotalPaisas - discountPaisas - estimatedCogsPaisas) : baseGrandTotalPaisas,
     Math.max(0, Math.round(subtotalPaisas * settings.maxDiscountPercent / 100) - discountPaisas)
   );
   const requestedCashDiscountPaisas = paymentMethod === 'CASH' ? Math.max(0, baseGrandTotalPaisas - effectivePaidPaisas) : 0;
