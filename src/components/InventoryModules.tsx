@@ -105,16 +105,25 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const searchInputRef = useRef<HTMLInputElement>(null);
   const medNameInputRef = useRef<HTMLInputElement>(null);
   const medFormRef = useRef<HTMLFormElement>(null);
+  const loadRequestId = useRef(0);
+  const loadController = useRef<AbortController | null>(null);
 
   const loadData = async () => {
+    loadController.current?.abort();
+    const controller = new AbortController();
+    loadController.current = controller;
+    const requestId = ++loadRequestId.current;
+    setErr('');
+    try {
     if (mode === 'medicines') {
       // The medicine catalogue needs its form metadata, but not the stock
       // movement and batch ledgers. Keep those large lists out of this screen.
       const [meds, meta, supp] = await Promise.all([
-        apiFetch<Medicine[]>('/api/medicines'),
-        apiFetch<{ categories: MedicineCategory[]; manufacturers: Manufacturer[] }>('/api/medicines/meta'),
-        apiFetch<Supplier[]>('/api/suppliers'),
+        apiFetch<Medicine[]>('/api/medicines', { signal: controller.signal }),
+        apiFetch<{ categories: MedicineCategory[]; manufacturers: Manufacturer[] }>('/api/medicines/meta', { signal: controller.signal }),
+        apiFetch<Supplier[]>('/api/suppliers', { signal: controller.signal }),
       ]);
+      if (requestId !== loadRequestId.current) return;
       setMedicines(meds);
       setCategories(meta.categories);
       setManufacturers(meta.manufacturers);
@@ -126,10 +135,11 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
 
     // Stock Management only needs medicine, batch and movement records.
     const [meds, bat, mov] = await Promise.all([
-      apiFetch<Medicine[]>('/api/medicines'),
-      apiFetch<MedicineBatch[]>('/api/batches'),
-      apiFetch<StockMovement[]>('/api/stock-movements'),
+      apiFetch<Medicine[]>('/api/medicines', { signal: controller.signal }),
+      apiFetch<MedicineBatch[]>('/api/batches', { signal: controller.signal }),
+      apiFetch<StockMovement[]>('/api/stock-movements', { signal: controller.signal }),
     ]);
+    if (requestId !== loadRequestId.current) return;
     setMedicines(meds);
     setBatches(bat);
     setMovements(mov);
@@ -137,10 +147,14 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     setManufacturers([]);
     setSuppliers([]);
     if (!adjBatchId && bat.length > 0) setAdjBatchId(String(bat[0].id));
+    } catch (error) {
+      if (!controller.signal.aborted && requestId === loadRequestId.current) setErr((error as Error).message || 'Could not load inventory data.');
+    }
   };
 
   useEffect(() => {
     void loadData();
+    return () => { loadRequestId.current += 1; loadController.current?.abort(); };
   }, [mode]);
 
   useEffect(() => {
