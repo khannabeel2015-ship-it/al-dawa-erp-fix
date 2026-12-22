@@ -193,6 +193,8 @@ export interface PurchaseItem {
   unitCostPaisas: number;
   discountPaisas: number;
   taxPaisas: number;
+  gstPaisas: number;
+  addGstPaisas: number;
   lineTotalPaisas: number;
 }
 
@@ -206,6 +208,9 @@ export interface Purchase {
   subtotalPaisas: number;
   discountPaisas: number;
   taxPaisas: number;
+  gstPaisas: number;
+  addGstPaisas: number;
+  advanceTax236HPaisas: number;
   totalPaisas: number;
   paidPaisas: number;
   outstandingPaisas: number;
