@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Calendar, ArrowUpRight } from 'lucide-react';
 import { apiFetch, formatPkr, getBusinessDateString } from '../lib/api';
 import type { DashboardSummary, NavSectionId } from '../types';
@@ -14,23 +14,30 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
   const [customTo, setCustomTo] = useState(getBusinessDateString());
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const loadRequestId = useRef(0);
 
   const loadDashboard = async () => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
+    setLoadError('');
     try {
       const qs =
         preset === 'custom'
           ? `preset=custom&from=${encodeURIComponent(customFrom)}&to=${encodeURIComponent(customTo)}`
           : `preset=${preset}`;
       const res = await apiFetch<DashboardSummary>(`/api/dashboard?${qs}`);
-      setData(res);
+      if (requestId === loadRequestId.current) setData(res);
+    } catch (error) {
+      if (requestId === loadRequestId.current) setLoadError((error as Error).message || 'Dashboard data could not be loaded.');
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     void loadDashboard();
+    return () => { loadRequestId.current += 1; };
   }, [preset, customFrom, customTo]);
 
   const kpis = data
@@ -106,6 +113,12 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {loadError} {data ? 'Showing the last successfully loaded figures.' : 'Please retry by changing the date filter.'}
+        </div>
+      )}
 
       {/* 8 Financial KPIs */}
       {loading && !data ? (
