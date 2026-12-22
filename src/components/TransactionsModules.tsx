@@ -47,6 +47,8 @@ interface PurchaseEntryItem {
   extraDiscountPercent: string;
   bonusQty: string;
   manualCostRupees: string;
+  gstRupees: string;
+  addGstRupees: string;
 }
 
 function createPurchaseEntryItem(medicine: Medicine, unit: SellingUnit): PurchaseEntryItem {
@@ -64,6 +66,8 @@ function createPurchaseEntryItem(medicine: Medicine, unit: SellingUnit): Purchas
     extraDiscountPercent: '0',
     bonusQty: '0',
     manualCostRupees: defaultNetRate,
+    gstRupees: '0',
+    addGstRupees: '0',
   };
 }
 
@@ -77,15 +81,13 @@ function calculatePurchaseEntry(item: PurchaseEntryItem) {
   const firstDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round(grossPaisas * (discountPercent / 100)) : 0;
   const extraDiscountPaisas = item.pricingMode === 'AUTO' ? Math.round((grossPaisas - firstDiscountPaisas) * (extraDiscountPercent / 100)) : 0;
   const discountPaisas = firstDiscountPaisas + extraDiscountPaisas;
-  const invoiceLinePaisas = Math.max(0, grossPaisas - discountPaisas);
+  const stockLinePaisas = Math.max(0, grossPaisas - discountPaisas);
+  const gstPaisas = toPaisas(item.gstRupees);
+  const addGstPaisas = toPaisas(item.addGstRupees);
+  const invoiceLinePaisas = stockLinePaisas + gstPaisas + addGstPaisas;
   const receivedQty = qty + bonusQty;
-  return {
-    grossPaisas,
-    discountPaisas,
-    invoiceLinePaisas,
-    receivedQty,
-    effectiveUnitCostPaisas: receivedQty > 0 ? Math.round(invoiceLinePaisas / receivedQty) : 0,
-  };
+  return { grossPaisas, discountPaisas, stockLinePaisas, gstPaisas, addGstPaisas, invoiceLinePaisas, receivedQty,
+    effectiveUnitCostPaisas: receivedQty > 0 ? Math.round(stockLinePaisas / receivedQty) : 0 };
 }
 
 export function TransactionsModules({
@@ -295,6 +297,8 @@ export function TransactionsModules({
           discountPercent: it.pricingMode === 'AUTO' ? Number(it.discountPercent) : 0,
           extraDiscountPercent: it.pricingMode === 'AUTO' ? Number(it.extraDiscountPercent) : 0,
           bonusQty: Number(it.bonusQty || 0),
+          gstPaisas: toPaisas(it.gstRupees),
+          addGstPaisas: toPaisas(it.addGstRupees),
         })),
       };
       const res = await apiFetch<{ purchaseNo: string }>('/api/purchases', {
@@ -1162,7 +1166,7 @@ export function TransactionsModules({
                           <input type="number" min={1} step={1} value={it.qty} onChange={(e) => updatePurchaseItem(idx, { qty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
                       </div>
-                      <div className="grid grid-cols-12 gap-2 items-end">
+                      <div className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-2 items-end">
                         <label className="col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'Retail / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
                           <input type="number" min={0} step="0.01" value={it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees} onChange={(e) => updatePurchaseItem(idx, it.pricingMode === 'AUTO' ? { tpRupees: e.target.value } : { manualCostRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
@@ -1178,6 +1182,14 @@ export function TransactionsModules({
                         <label className="col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Bonus qty</span>
                           <input type="number" min={0} step={1} value={it.bonusQty} onChange={(e) => updatePurchaseItem(idx, { bonusQty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">GST (Rs.)</span>
+                          <input type="number" min={0} step="0.01" value={it.gstRupees} onChange={(e) => updatePurchaseItem(idx, { gstRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
+                        </label>
+                        <label className="col-span-2 block">
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">ADD.GST (Rs.)</span>
+                          <input type="number" min={0} step="0.01" value={it.addGstRupees} onChange={(e) => updatePurchaseItem(idx, { addGstRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                         </label>
                         <label className="col-span-3 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Price calculation</span>
@@ -1196,6 +1208,8 @@ export function TransactionsModules({
                       </div>
                       <div className="flex flex-wrap justify-between gap-2 text-[10px] text-[#475569] border-t border-[#D8E0EA] pt-2">
                         <span>Discount: <strong>{formatPkr(totals.discountPaisas)}</strong></span>
+                        <span>GST: <strong>{formatPkr(totals.gstPaisas)}</strong></span>
+                        <span>ADD.GST: <strong>{formatPkr(totals.addGstPaisas)}</strong></span>
                         <span>Invoice line: <strong>{formatPkr(totals.invoiceLinePaisas)}</strong></span>
                         <span>Stock received: <strong>{totals.receivedQty}</strong> {med ? getUnitLabel(med, it.unit) : it.unit}</span>
                         <span>Effective stock cost/unit: <strong>{formatPkr(totals.effectiveUnitCostPaisas)}</strong></span>
@@ -1219,6 +1233,7 @@ export function TransactionsModules({
                     />
                   </div>
                   <div className="text-[10px] text-[#64748B]">Enter the 236H amount shown on the supplier invoice. It is tracked separately from medicine stock cost.</div>
+                  <div className="text-[10px] text-[#64748B]">GST and ADD.GST are entered per item and added to this bill total.</div>
                   <div className="font-mono text-sm font-bold text-[#172B4D]">
                     Bill Total: {formatPkr(purInvoiceTotal)}
                   </div>
@@ -1288,7 +1303,8 @@ export function TransactionsModules({
                       <th className="text-left px-3 py-2.5">Unit</th>
                       <th className="text-right px-3 py-2.5">Rate</th>
                       <th className="text-right px-3 py-2.5">Discount</th>
-                      <th className="text-right px-3 py-2.5">Tax</th>
+                      <th className="text-right px-3 py-2.5">GST</th>
+                      <th className="text-right px-3 py-2.5">ADD.GST</th>
                       <th className="text-right px-3 py-2.5">Line Total</th>
                     </tr>
                   </thead>
@@ -1303,18 +1319,21 @@ export function TransactionsModules({
                         <td className="px-3 py-2.5">{item.unit}</td>
                         <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.unitCostPaisas)}</td>
                         <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.discountPaisas)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.taxPaisas)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.gstPaisas || 0)}</td>
+                        <td className="px-3 py-2.5 text-right font-mono">{formatPkr(item.addGstPaisas || 0)}</td>
                         <td className="px-3 py-2.5 text-right font-mono font-semibold">{formatPkr(item.lineTotalPaisas)}</td>
                       </tr>
                     ))}
-                    {(!viewPurchase.items || viewPurchase.items.length === 0) && <tr><td colSpan={10} className="px-3 py-6 text-center text-[#64748B]">No item details are available for this bill.</td></tr>}
+                    {(!viewPurchase.items || viewPurchase.items.length === 0) && <tr><td colSpan={11} className="px-3 py-6 text-center text-[#64748B]">No item details are available for this bill.</td></tr>}
                   </tbody>
                 </table>
               </div>
               <div className="ml-auto w-full max-w-xs space-y-2 border-t border-[#E2E8F0] pt-3">
                 <div className="flex justify-between"><span className="text-[#64748B]">Subtotal</span><strong>{formatPkr(viewPurchase.subtotalPaisas)}</strong></div>
                 <div className="flex justify-between"><span className="text-[#64748B]">Discount</span><strong>{formatPkr(viewPurchase.discountPaisas)}</strong></div>
-                <div className="flex justify-between"><span className="text-[#64748B]">Tax / 236H</span><strong>{formatPkr(viewPurchase.taxPaisas)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">GST</span><strong>{formatPkr(viewPurchase.gstPaisas || 0)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">ADD.GST</span><strong>{formatPkr(viewPurchase.addGstPaisas || 0)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">Section 236H</span><strong>{formatPkr(viewPurchase.advanceTax236HPaisas || 0)}</strong></div>
                 <div className="flex justify-between text-sm border-t border-[#E2E8F0] pt-2"><span className="font-bold text-[#172B4D]">Grand Total</span><strong>{formatPkr(viewPurchase.totalPaisas)}</strong></div>
                 <div className="flex justify-between"><span className="text-[#64748B]">Paid</span><strong className="text-emerald-700">{formatPkr(viewPurchase.paidPaisas)}</strong></div>
                 <div className="flex justify-between"><span className="text-[#64748B]">Supplier Due</span><strong className="text-amber-700">{formatPkr(viewPurchase.outstandingPaisas)}</strong></div>

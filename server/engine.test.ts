@@ -67,7 +67,11 @@ test('Purchase TP discounts, extra discounts, manual rates, and free bonus units
   assert.equal(automatic.grossPaisas, 1000000);
   assert.equal(automatic.discountPaisas, 162100);
   assert.equal(automatic.lineTotalPaisas, 837900);
+  assert.equal(automatic.stockCostPaisas, 837900);
   assert.equal(automatic.receivedQty, 11);
+  const taxed = calculatePurchaseLineAmounts({ qty: 2, unitCostPaisas: 10000, pricingMode: 'MANUAL', gstPaisas: 500, addGstPaisas: 250 });
+  assert.equal(taxed.stockCostPaisas, 20000);
+  assert.equal(taxed.lineTotalPaisas, 20750);
 
   const manual = calculatePurchaseLineAmounts({
     qty: 2,
@@ -164,6 +168,10 @@ test('POS and ledger query performance indexes are installed by migration', asyn
     }
     const purchaseColumns = getDb().prepare('PRAGMA table_info(purchase_items)').all() as Array<{ name: string }>;
     assert.ok(purchaseColumns.some((column) => column.name === 'bonus_qty'), 'Purchase items must store free bonus quantities');
+    assert.ok(purchaseColumns.some((column) => column.name === 'gst_paisas'), 'Purchase items must store GST separately');
+    assert.ok(purchaseColumns.some((column) => column.name === 'add_gst_paisas'), 'Purchase items must store ADD.GST separately');
+    const purchaseHeaderColumns = getDb().prepare('PRAGMA table_info(purchases)').all() as Array<{ name: string }>;
+    assert.ok(purchaseHeaderColumns.some((column) => column.name === 'advance_tax_236h_paisas'), 'Purchase header must store 236H separately');
 
   } finally {
     resetDbInstanceForTesting();

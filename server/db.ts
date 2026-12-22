@@ -1186,6 +1186,18 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_medicines_status_name ON medicines(status, name);
     `,
   },
+  {
+    version: 11,
+    name: 'separate_purchase_item_gst_and_advance_tax_236h',
+    sql: `
+      ALTER TABLE purchases ADD COLUMN gst_paisas INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchases ADD COLUMN add_gst_paisas INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchases ADD COLUMN advance_tax_236h_paisas INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchase_items ADD COLUMN gst_paisas INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE purchase_items ADD COLUMN add_gst_paisas INTEGER NOT NULL DEFAULT 0;
+      UPDATE purchases SET advance_tax_236h_paisas = tax_paisas WHERE tax_paisas > 0;
+    `,
+  },
 ];
 
 export function runMigrations(db: DbLike): void {

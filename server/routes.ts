@@ -1992,6 +1992,9 @@ export function createApiRouter(): express.Router {
           subtotalPaisas: Number(r.subtotal_paisas),
           discountPaisas: Number(r.discount_paisas),
           taxPaisas: Number(r.tax_paisas),
+        gstPaisas: Number(r.gst_paisas || 0),
+        addGstPaisas: Number(r.add_gst_paisas || 0),
+        advanceTax236HPaisas: Number(r.advance_tax_236h_paisas || 0),
           totalPaisas: Number(r.total_paisas),
           paidPaisas: Number(r.paid_paisas),
           outstandingPaisas: Math.max(0, Number(r.total_paisas) - Number(r.paid_paisas)),
@@ -2016,6 +2019,8 @@ export function createApiRouter(): express.Router {
             unitCostPaisas: Number(i.unit_cost_paisas),
             discountPaisas: Number(i.discount_paisas),
             taxPaisas: Number(i.tax_paisas),
+            gstPaisas: Number(i.gst_paisas || 0),
+            addGstPaisas: Number(i.add_gst_paisas || 0),
             lineTotalPaisas: Number(i.line_total_paisas),
           })),
         };
@@ -2048,6 +2053,8 @@ export function createApiRouter(): express.Router {
         bonusQty?: number;
         discountPaisas?: number;
         taxPaisas?: number;
+        gstPaisas?: number;
+        addGstPaisas?: number;
       }>;
     };
 
@@ -2072,6 +2079,8 @@ export function createApiRouter(): express.Router {
           throw new Error('Purchase date must be a valid YYYY-MM-DD date.');
         }
         let subtotalPaisas = 0;
+        let itemGstPaisas = 0;
+        let itemAddGstPaisas = 0;
         for (const it of body.items) {
           const qty = Number(it.qty);
           const bonusQty = Number(it.bonusQty ?? 0);
@@ -2080,6 +2089,8 @@ export function createApiRouter(): express.Router {
           const discountPercent = Number(it.discountPercent ?? 0);
           const extraDiscountPercent = Number(it.extraDiscountPercent ?? 0);
           const lineTax = Number(it.taxPaisas || 0);
+          const gstPaisas = Number(it.gstPaisas || 0);
+          const addGstPaisas = Number(it.addGstPaisas || 0);
           const expiry = String(it.expiryDate || '');
           if (!Number.isSafeInteger(Number(it.medicineId)) || Number(it.medicineId) <= 0 ||
               !it.batchNumber?.trim() || it.batchNumber.trim().length > 80 ||
@@ -2090,7 +2101,8 @@ export function createApiRouter(): express.Router {
               !['AUTO', 'MANUAL'].includes(pricingMode) ||
               !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 ||
               !Number.isFinite(extraDiscountPercent) || extraDiscountPercent < 0 || extraDiscountPercent > 100 ||
-              !Number.isSafeInteger(lineTax) || lineTax < 0) {
+              !Number.isSafeInteger(lineTax) || lineTax < 0 || !Number.isSafeInteger(gstPaisas) || gstPaisas < 0 ||
+              !Number.isSafeInteger(addGstPaisas) || addGstPaisas < 0) {
             throw new Error('Every purchase item requires a valid medicine, batch, expiry date, whole-number paid/bonus quantities, and valid prices and discounts.');
           }
           const amounts = calculatePurchaseLineAmounts({
@@ -2102,8 +2114,12 @@ export function createApiRouter(): express.Router {
             extraDiscountPercent,
             manualDiscountPaisas: Number(it.discountPaisas || 0),
             taxPaisas: lineTax,
+            gstPaisas,
+            addGstPaisas,
           });
-          subtotalPaisas += amounts.lineTotalPaisas;
+          subtotalPaisas += amounts.stockCostPaisas;
+          itemGstPaisas += gstPaisas;
+          itemAddGstPaisas += addGstPaisas;
           if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('Purchase total is too large.');
         }
 
@@ -2113,8 +2129,10 @@ export function createApiRouter(): express.Router {
         }
         // Section 236H is recorded as a separate invoice-level advance-tax charge.
         // It is not added to medicine batch cost; only the supplier invoice total includes it.
-        const headerTax = Number(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0);
-        if (!Number.isSafeInteger(headerTax) || headerTax < 0) throw new Error('Invoice tax must be a valid non-negative amount.');
+        const advanceTax236HPaisas = Number(body.advanceTax236HPaisas ?? body.taxPaisas ?? 0);
+        if (!Number.isSafeInteger(advanceTax236HPaisas) || advanceTax236HPaisas < 0) throw new Error('Section 236H must be a valid non-negative amount.');
+        const headerTax = itemGstPaisas + itemAddGstPaisas + advanceTax236HPaisas;
+        if (!Number.isSafeInteger(headerTax)) throw new Error('Purchase taxes are too large.');
         const totalPaisas = subtotalPaisas - headerDiscount + headerTax;
         if (!Number.isSafeInteger(totalPaisas) || totalPaisas < 0) throw new Error('Purchase invoice total is invalid.');
         const payMethod = body.paymentMethod || 'CASH';
@@ -2127,8 +2145,9 @@ export function createApiRouter(): express.Router {
           .prepare(
             `INSERT INTO purchases (
               purchase_no, supplier_id, supplier_invoice_no, purchase_date, subtotal_paisas,
-              discount_paisas, tax_paisas, total_paisas, paid_paisas, payment_method, notes, user_id, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              discount_paisas, tax_paisas, gst_paisas, add_gst_paisas, advance_tax_236h_paisas,
+              total_paisas, paid_paisas, payment_method, notes, user_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(
             pNo,
@@ -2138,6 +2157,9 @@ export function createApiRouter(): express.Router {
             subtotalPaisas,
             headerDiscount,
             headerTax,
+            itemGstPaisas,
+            itemAddGstPaisas,
+            advanceTax236HPaisas,
             totalPaisas,
             paidPaisas,
             payMethod,
@@ -2172,9 +2194,12 @@ export function createApiRouter(): express.Router {
             extraDiscountPercent: Number(it.extraDiscountPercent ?? 0),
             manualDiscountPaisas: Number(it.discountPaisas || 0),
             taxPaisas: Number(it.taxPaisas || 0),
+            gstPaisas: Number(it.gstPaisas || 0),
+            addGstPaisas: Number(it.addGstPaisas || 0),
           });
           const totalDiscount = amounts.discountPaisas;
-          const lineNetCost = amounts.lineTotalPaisas;
+          const lineNetCost = amounts.stockCostPaisas;
+          const itemTaxPaisas = amounts.taxPaisas + amounts.gstPaisas + amounts.addGstPaisas;
           const costPerBaseX100 = Math.round((lineNetCost / qtyBase) * 100);
           const purchaseCostPerBoxPaisas = Math.round((lineNetCost / qtyBase) * med.box_to_strip * med.strip_to_tablet);
           if (!Number.isSafeInteger(costPerBaseX100) || !Number.isSafeInteger(purchaseCostPerBoxPaisas)) {
@@ -2229,8 +2254,9 @@ export function createApiRouter(): express.Router {
           tx.prepare(
             `INSERT INTO purchase_items (
               purchase_id, medicine_id, batch_id, batch_number, mfg_date, expiry_date,
-              unit, qty, bonus_qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, line_total_paisas
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              unit, qty, bonus_qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas,
+              gst_paisas, add_gst_paisas, line_total_paisas
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(
             purchaseId,
             it.medicineId,
@@ -2244,8 +2270,10 @@ export function createApiRouter(): express.Router {
             qtyBase,
             Math.round(it.unitCostPaisas),
             totalDiscount,
-            Math.round(it.taxPaisas || 0),
-            lineNetCost
+            itemTaxPaisas,
+            amounts.gstPaisas,
+            amounts.addGstPaisas,
+            amounts.lineTotalPaisas
           );
 
           const medBalance = (
@@ -2304,7 +2332,7 @@ export function createApiRouter(): express.Router {
           | { id: number; purchase_no: string; supplier_id: number; paid_paisas: number; discount_paisas: number; tax_paisas: number }
           | undefined;
         if (!purchase) throw new Error('Purchase bill not found.');
-        const items = tx.prepare('SELECT id, medicine_id, batch_id, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, batch_number FROM purchase_items WHERE purchase_id = ?').all(purchaseId) as Array<Record<string, unknown>>;
+        const items = tx.prepare('SELECT id, medicine_id, batch_id, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, gst_paisas, add_gst_paisas, batch_number FROM purchase_items WHERE purchase_id = ?').all(purchaseId) as Array<Record<string, unknown>>;
         if (items.length !== itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
         const submitted = new Map<number, number>();
         for (const entry of itemCosts) {
@@ -2341,7 +2369,7 @@ export function createApiRouter(): express.Router {
           tx.prepare('UPDATE purchase_items SET unit_cost_paisas = ?, line_total_paisas = ? WHERE id = ?').run(newUnitCost, lineTotal, itemId);
 
           const batchCost = tx.prepare(
-            `SELECT COALESCE(SUM(line_total_paisas), 0) AS total_cost,
+            `SELECT COALESCE(SUM(line_total_paisas - gst_paisas - add_gst_paisas), 0) AS total_cost,
                     COALESCE(SUM(qty_base), 0) AS total_qty
              FROM purchase_items WHERE batch_id = ?`
           ).get(batchId) as { total_cost: number; total_qty: number };
@@ -2354,7 +2382,7 @@ export function createApiRouter(): express.Router {
           const avgBoxCost = Math.round((avgCostPerBaseX100 * medUnits.box_to_strip * medUnits.strip_to_tablet) / 100);
           tx.prepare('UPDATE medicine_batches SET purchase_cost_paisas = ?, cost_per_base_x100 = ? WHERE id = ?')
             .run(avgBoxCost, avgCostPerBaseX100, batchId);
-          subtotalPaisas += lineTotal;
+          subtotalPaisas += lineTotal - Number(item.gst_paisas || 0) - Number(item.add_gst_paisas || 0);
           if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('The corrected purchase subtotal is too large.');
         }
         const totalPaisas = Math.max(0, subtotalPaisas - purchase.discount_paisas + purchase.tax_paisas);
