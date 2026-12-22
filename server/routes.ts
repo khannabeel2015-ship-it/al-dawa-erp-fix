@@ -2614,7 +2614,7 @@ export function createApiRouter(): express.Router {
       writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_CUSTOMER', 'customer', id, `Updated customer ${String(name || '').trim()}`);
     });
     res.json({ ok: true });
-  });;
+  });
 
   router.get('/customers/:id/ledger', (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -2777,7 +2777,7 @@ export function createApiRouter(): express.Router {
       writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_SUPPLIER', 'supplier', id, `Updated supplier ${String(name || '').trim()}`);
     });
     res.json({ ok: true });
-  });;
+  });
 
   router.get('/suppliers/:id/ledger', (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -3150,7 +3150,7 @@ export function createApiRouter(): express.Router {
       console.error('Create custom role failed:', err);
       res.status(500).json({ error: 'Could not create custom role: ' + (err as Error).message });
     }
-  });;
+  });
 
   router.put('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -3162,7 +3162,7 @@ export function createApiRouter(): express.Router {
       writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_ROLE', 'role', id, `Updated role #${id} permissions`);
     });
     res.json({ ok: true });
-  });;
+  });
 
   router.delete('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -3184,7 +3184,7 @@ export function createApiRouter(): express.Router {
       writeAuditLog(tx, req.user!.id, req.user!.username, 'DELETE_ROLE', 'role', id, `Deleted custom role ${role.name}`);
     });
     res.json({ ok: true });
-  });;
+  });
 
   router.get('/users', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
@@ -3232,7 +3232,7 @@ export function createApiRouter(): express.Router {
       return userId;
     });
     res.status(201).json({ id });
-  });;
+  });
 
   router.put('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -3251,7 +3251,7 @@ export function createApiRouter(): express.Router {
       writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_USER', 'user', id, `Updated user #${id}`);
     });
     res.json({ ok: true });
-  });;
+  });
 
   router.delete('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -3271,7 +3271,7 @@ export function createApiRouter(): express.Router {
       writeAuditLog(tx, req.user!.id, req.user!.username, 'DELETE_USER', 'user', id, `Revoked and anonymized user ${target.username}`);
     });
     res.json({ ok: true });
-  });;
+  });
 
   router.post('/admin/reset-test-data', (req: AuthedRequest, res: Response) => {
     if (req.user!.roleName !== 'Administrator') { res.status(403).json({ error: 'Only an Administrator can reset test data.' }); return; }
