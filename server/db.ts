@@ -1171,6 +1171,19 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE purchase_items ADD COLUMN bonus_qty INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 10,
+    name: 'add_indexes_for_dashboard_and_customer_queries',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
+      CREATE INDEX IF NOT EXISTS idx_sales_customer_date ON sales(customer_id, sale_date);
+      CREATE INDEX IF NOT EXISTS idx_customer_tx_customer_type ON customer_transactions(customer_id, tx_type);
+      CREATE INDEX IF NOT EXISTS idx_returns_date ON sales_returns(return_date);
+      CREATE INDEX IF NOT EXISTS idx_return_items_return ON sales_return_items(sales_return_id);
+      CREATE INDEX IF NOT EXISTS idx_cashbook_method_date ON cashbook(payment_method, tx_date);
+      CREATE INDEX IF NOT EXISTS idx_batches_med_status_expiry ON medicine_batches(medicine_id, status, expiry_date, qty_base);
+    `,
+  },
 ];
 
 export function runMigrations(db: DbLike): void {
