@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Printer, RotateCcw, Eye, Search } from 'lucide-react';
-import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitFactor, getLargestUnitFactor, getBusinessDateString } from '../lib/api';
+import { apiFetch, formatPkr, toPaisas, getEnabledUnits, getUnitLabel, getUnitFactor, getBusinessDateString } from '../lib/api';
 import type {
   AppSettings,
   Medicine,
@@ -25,9 +25,14 @@ interface TransactionsModulesProps {
 }
 
 function getPurchaseUnitCostRupees(medicine: Medicine, unit: SellingUnit): string {
-  const largestFactor = Math.max(1, getLargestUnitFactor(medicine));
-  const selectedFactor = Math.max(1, getUnitFactor(medicine, unit));
-  return ((medicine.purchasePricePaisas * selectedFactor) / largestFactor / 100).toFixed(2);
+  // New purchase pricing starts from the medicine's saved retail price for
+  // the selected selling unit. The supplier discount is applied afterwards.
+  const retailPricePaisas = unit === 'BOX'
+    ? medicine.boxPricePaisas
+    : unit === 'STRIP'
+      ? medicine.stripPricePaisas
+      : medicine.tabletPricePaisas;
+  return (Math.max(0, Number(retailPricePaisas) || 0) / 100).toFixed(2);
 }
 
 type PurchasePricingMode = 'AUTO' | 'MANUAL';
@@ -993,7 +998,7 @@ export function TransactionsModules({
                 <div className="flex items-center justify-between">
                   <div>
                     <span className="font-semibold text-[#172B4D]">Medicine Batch Items</span>
-                    <p className="text-[10px] text-[#64748B]">TP discount is applied first; extra discount is applied to the reduced price. Bonus quantity adds stock without increasing the supplier bill.</p>
+                    <p className="text-[10px] text-[#64748B]">Retail price is fetched from Add Medicines for the selected unit. The first discount is applied to retail; extra discount is applied to the reduced price. Bonus quantity adds stock without increasing the supplier bill.</p>
                   </div>
                   <button
                     type="button"
@@ -1066,11 +1071,11 @@ export function TransactionsModules({
                       </div>
                       <div className="grid grid-cols-12 gap-2 items-end">
                         <label className="col-span-2 block">
-                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'TP / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'Retail / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
                           <input type="number" min={0} step="0.01" value={it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees} onChange={(e) => updatePurchaseItem(idx, it.pricingMode === 'AUTO' ? { tpRupees: e.target.value } : { manualCostRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
                         <label className="col-span-2 block">
-                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">TP discount %</span>
+                          <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Retail discount %</span>
                           <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.discountPercent} onChange={(e) => updatePurchaseItem(idx, { discountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
                         </label>
                         <label className="col-span-2 block">
@@ -1088,7 +1093,7 @@ export function TransactionsModules({
                             onChange={(e) => updatePurchaseItem(idx, e.target.value === 'MANUAL' ? { pricingMode: 'MANUAL', manualCostRupees: manualDefault } : { pricingMode: 'AUTO' })}
                             className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
                           >
-                            <option value="AUTO">Auto from TP</option>
+                            <option value="AUTO">Auto from retail</option>
                             <option value="MANUAL">Enter manually</option>
                           </select>
                         </label>
