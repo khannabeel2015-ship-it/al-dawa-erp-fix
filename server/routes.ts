@@ -2332,7 +2332,7 @@ export function createApiRouter(): express.Router {
           | { id: number; purchase_no: string; supplier_id: number; paid_paisas: number; discount_paisas: number; tax_paisas: number }
           | undefined;
         if (!purchase) throw new Error('Purchase bill not found.');
-        const items = tx.prepare('SELECT id, medicine_id, batch_id, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, batch_number FROM purchase_items WHERE purchase_id = ?').all(purchaseId) as Array<Record<string, unknown>>;
+        const items = tx.prepare('SELECT id, medicine_id, batch_id, qty, qty_base, unit_cost_paisas, discount_paisas, tax_paisas, gst_paisas, add_gst_paisas, batch_number FROM purchase_items WHERE purchase_id = ?').all(purchaseId) as Array<Record<string, unknown>>;
         if (items.length !== itemCosts.length) throw new Error('Purchase items changed. Refresh the purchase bill and try again.');
         const submitted = new Map<number, number>();
         for (const entry of itemCosts) {
@@ -2369,7 +2369,7 @@ export function createApiRouter(): express.Router {
           tx.prepare('UPDATE purchase_items SET unit_cost_paisas = ?, line_total_paisas = ? WHERE id = ?').run(newUnitCost, lineTotal, itemId);
 
           const batchCost = tx.prepare(
-            `SELECT COALESCE(SUM(line_total_paisas), 0) AS total_cost,
+            `SELECT COALESCE(SUM(line_total_paisas - gst_paisas - add_gst_paisas), 0) AS total_cost,
                     COALESCE(SUM(qty_base), 0) AS total_qty
              FROM purchase_items WHERE batch_id = ?`
           ).get(batchId) as { total_cost: number; total_qty: number };
@@ -2382,7 +2382,7 @@ export function createApiRouter(): express.Router {
           const avgBoxCost = Math.round((avgCostPerBaseX100 * medUnits.box_to_strip * medUnits.strip_to_tablet) / 100);
           tx.prepare('UPDATE medicine_batches SET purchase_cost_paisas = ?, cost_per_base_x100 = ? WHERE id = ?')
             .run(avgBoxCost, avgCostPerBaseX100, batchId);
-          subtotalPaisas += lineTotal;
+          subtotalPaisas += lineTotal - Number(item.gst_paisas || 0) - Number(item.add_gst_paisas || 0);
           if (!Number.isSafeInteger(subtotalPaisas)) throw new Error('The corrected purchase subtotal is too large.');
         }
         const totalPaisas = Math.max(0, subtotalPaisas - purchase.discount_paisas + purchase.tax_paisas);
