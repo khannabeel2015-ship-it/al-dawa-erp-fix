@@ -5,7 +5,6 @@ import {
   formatBusinessDateTime,
   formatPkr,
   formatMedicineStock,
-  formatThreeUnitStock,
   getUnitFactor,
   getUnitPricePaisas,
   getLargestUnitFactor,
@@ -104,9 +103,9 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
       setActiveIndex((current) => (current - 1 + results.length) % results.length);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (picked) {
+      if (picked && event.shiftKey) {
         addPicked();
-      } else if (results.length > 0) {
+      } else if (!picked && results.length > 0) {
         choose(results[Math.min(activeIndex, results.length - 1)]);
       }
     } else if (event.key === 'Escape' && results.length > 0) {
@@ -159,7 +158,7 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
             min={1}
             value={qty}
             onChange={(event) => setQty(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Enter' && picked) { event.preventDefault(); addPicked(); } }}
+            onKeyDown={(event) => { if (event.key === 'Enter' && event.shiftKey && picked) { event.preventDefault(); addPicked(); } }}
             className="w-14 px-1.5 py-2 text-center text-xs border border-[#E2E8F0] rounded font-mono"
           />
         </td>
@@ -215,10 +214,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [heldSales, setHeldSales] = useState<HeldSale[]>([]);
 
-  const [medQuery, setMedQuery] = useState('');
   const [selectedMed, setSelectedMed] = useState<Medicine | null>(null);
   const [selectedUnit, setSelectedUnit] = useState<SellingUnit>('STRIP');
-  const [qtyInput, setQtyInput] = useState('1');
 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [selectedCartUid, setSelectedCartUid] = useState<string | null>(null);
@@ -247,12 +244,10 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const [quickPayMethod, setQuickPayMethod] = useState<'CASH' | 'CARD' | 'BANK'>('CASH');
 
   const medSearchRef = useRef<HTMLInputElement>(null);
-  const medListRef = useRef<HTMLDivElement>(null);
   const custSearchRef = useRef<HTMLSelectElement>(null);
   const paidRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
 
-  const medicineSearchRequest = useRef(0);
   const posDataRequest = useRef(0);
 
   const loadPosData = async () => {
@@ -277,60 +272,11 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     setTimeout(() => medSearchRef.current?.focus(), 40);
   }, []);
 
-  // Search on the server instead of downloading and filtering the entire medicine
-  // catalogue on every POS opening. Ignore stale responses when the user types quickly.
-  useEffect(() => {
-    const requestId = ++medicineSearchRequest.current;
-    const controller = new AbortController();
-    const query = medQuery.trim();
-    const handle = setTimeout(async () => {
-      try {
-        const suffix = query ? `&q=${encodeURIComponent(query)}` : '';
-        const results = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=35${suffix}`, { signal: controller.signal });
-        if (requestId === medicineSearchRequest.current && !controller.signal.aborted) setMedicines(results);
-      } catch (error) {
-        if (!controller.signal.aborted && requestId === medicineSearchRequest.current) {
-          setErrorMsg((error as Error).message || 'Medicine search failed.');
-        }
-      }
-    }, query ? 160 : 0);
-    return () => { clearTimeout(handle); controller.abort(); };
-  }, [medQuery]);
-
   useEffect(() => {
     if (selectedMed && !getEnabledUnits(selectedMed).includes(selectedUnit)) {
       setSelectedUnit(getEnabledUnits(selectedMed)[0]);
     }
   }, [selectedMed, selectedUnit]);
-
-  const filteredMedicines = useMemo(() => {
-    const q = medQuery.trim().toLowerCase();
-    if (!q) return medicines.slice(0, 35);
-    return medicines
-      .filter(
-        (m) =>
-          m.name.toLowerCase().includes(q) ||
-          m.genericName.toLowerCase().includes(q) ||
-          m.strength.toLowerCase().includes(q) ||
-          m.brand.toLowerCase().includes(q) ||
-          m.barcode.toLowerCase().includes(q)
-      )
-      .slice(0, 35);
-  }, [medicines, medQuery]);
-
-  // Keep selectedMed synchronized with filtered list when searching
-  useEffect(() => {
-    if (filteredMedicines.length === 0) return;
-    if (!selectedMed || !filteredMedicines.some((m) => m.id === selectedMed.id)) {
-      setSelectedMed(filteredMedicines[0]);
-    }
-  }, [filteredMedicines, selectedMed]);
-
-  useEffect(() => {
-    if (!selectedMed) return;
-    const el = medListRef.current?.querySelector(`[data-med-id="${selectedMed.id}"]`) as HTMLElement | null;
-    el?.scrollIntoView({ block: 'nearest' });
-  }, [selectedMed]);
 
   const filteredCustomers = useMemo(() => {
     const q = custQuery.trim().toLowerCase();
@@ -424,44 +370,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       setSelectedCartUid(uid);
       return [...prev, { uid, medicine: med, unit, qty: qtyNum, lineDiscountPaisas: 0 }];
     });
-    setQtyInput('1');
     return true;
-  };
-
-  const handleBarcodeOrEnter = async () => {
-    const q = medQuery.trim();
-    if (!q) return;
-    let matches = medicines;
-    let exactBarcode = matches.find((m) => m.barcode === q);
-    if (!exactBarcode) {
-      const requestId = ++medicineSearchRequest.current;
-      matches = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=35&q=${encodeURIComponent(q)}`);
-      exactBarcode = matches.find((m) => m.barcode === q);
-      if (requestId === medicineSearchRequest.current) {
-        setMedicines((current) => {
-          const byId = new Map(current.map((m) => [m.id, m]));
-          matches.forEach((m) => byId.set(m.id, m));
-          return Array.from(byId.values()).slice(0, 70);
-        });
-      }
-    }
-    if (exactBarcode) {
-      const validUnits = getEnabledUnits(exactBarcode);
-      const unit = validUnits.includes(selectedUnit) ? selectedUnit : validUnits[0];
-      setSelectedMed(exactBarcode);
-      setSelectedUnit(unit);
-      addMedicineToCart(exactBarcode, unit, parseInt(qtyInput, 10) || 1);
-      setMedQuery('');
-      return;
-    }
-    const chosen = selectedMed && matches.some((m) => m.id === selectedMed.id)
-      ? selectedMed
-      : matches[0];
-    if (chosen) {
-      setSelectedMed(chosen);
-      const units = getEnabledUnits(chosen);
-      setSelectedUnit(units.includes(selectedUnit) ? selectedUnit : units[0]);
-    }
   };
 
   const handleResetSale = () => {
@@ -749,39 +658,6 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const handleMedSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && e.shiftKey) {
-      e.preventDefault();
-      if (selectedMed) {
-        const units = getEnabledUnits(selectedMed);
-        const unit = units.includes(selectedUnit) ? selectedUnit : units[0];
-        addMedicineToCart(selectedMed, unit, parseInt(qtyInput, 10) || 1);
-      }
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (filteredMedicines.length === 0) return;
-      const curIdx = filteredMedicines.findIndex((m) => m.id === selectedMed?.id);
-      const next = filteredMedicines[(curIdx + 1) % filteredMedicines.length];
-      setSelectedMed(next);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (filteredMedicines.length === 0) return;
-      const curIdx = filteredMedicines.findIndex((m) => m.id === selectedMed?.id);
-      const prevIdx = curIdx <= 0 ? filteredMedicines.length - 1 : curIdx - 1;
-      setSelectedMed(filteredMedicines[prevIdx]);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (medQuery.trim()) {
-        void handleBarcodeOrEnter();
-      } else if (filteredMedicines.length > 0) {
-        const chosen = selectedMed && filteredMedicines.some((m) => m.id === selectedMed.id) ? selectedMed : filteredMedicines[0];
-        setSelectedMed(chosen);
-        const units = getEnabledUnits(chosen);
-        setSelectedUnit(units.includes(selectedUnit) ? selectedUnit : units[0]);
-      }
-    }
-  };
-
   return (
     <div className="flex flex-col h-[calc(100vh-104px)] min-h-[640px] gap-2.5">
       {/* POS status and bill controls */}
@@ -876,7 +752,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                         <td className="px-3 py-2">
                           <div className="font-semibold text-[#172B4D]">{line.medicine.name}</div>
                           <div className="text-[10px] text-[#64748B] font-mono">
-                            {line.qty * getUnitFactor(line.medicine, line.unit)} {line.medicine.baseUnitName || 'units'} total
+                            {line.qty * getUnitFactor(line.medicine, line.unit)} {line.medicine.baseUnitName || 'units'} · Stock {formatMedicineStock(line.medicine)}
+                            {line.medicine.nearestExpiry ? ` · Exp ${line.medicine.nearestExpiry}` : ''}
                           </div>
                         </td>
                         <td className="px-2 py-2">
