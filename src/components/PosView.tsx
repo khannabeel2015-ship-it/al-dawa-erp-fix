@@ -73,17 +73,22 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const submittingRef = useRef(false);
 
   const medicineSearchRequest = useRef(0);
+  const posDataRequest = useRef(0);
 
   const loadPosData = async () => {
-    const [custs, held] = await Promise.all([
-      apiFetch<Customer[]>('/api/customers'),
-      apiFetch<HeldSale[]>('/api/pos/held'),
-    ]);
-    setCustomers(custs);
-    setHeldSales(held);
-    const walkIn = custs.find((c) => c.isWalkIn);
-    if (walkIn && !custs.some((c) => c.id === customerId)) {
-      setCustomerId(walkIn.id);
+    const requestId = ++posDataRequest.current;
+    try {
+      const [custs, held] = await Promise.all([
+        apiFetch<Customer[]>('/api/customers'),
+        apiFetch<HeldSale[]>('/api/pos/held'),
+      ]);
+      if (requestId !== posDataRequest.current) return;
+      setCustomers(custs);
+      setHeldSales(held);
+      const walkIn = custs.find((c) => c.isWalkIn);
+      if (walkIn && !custs.some((c) => c.id === customerId)) setCustomerId(walkIn.id);
+    } catch (error) {
+      if (requestId === posDataRequest.current) setErrorMsg((error as Error).message || 'Could not load POS customers and held bills.');
     }
   };
 
@@ -96,19 +101,20 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   // catalogue on every POS opening. Ignore stale responses when the user types quickly.
   useEffect(() => {
     const requestId = ++medicineSearchRequest.current;
+    const controller = new AbortController();
     const query = medQuery.trim();
     const handle = setTimeout(async () => {
       try {
         const suffix = query ? `&q=${encodeURIComponent(query)}` : '';
-        const results = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=35${suffix}`);
-        if (requestId === medicineSearchRequest.current) setMedicines(results);
+        const results = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=35${suffix}`, { signal: controller.signal });
+        if (requestId === medicineSearchRequest.current && !controller.signal.aborted) setMedicines(results);
       } catch (error) {
-        if (requestId === medicineSearchRequest.current) {
+        if (!controller.signal.aborted && requestId === medicineSearchRequest.current) {
           setErrorMsg((error as Error).message || 'Medicine search failed.');
         }
       }
     }, query ? 160 : 0);
-    return () => clearTimeout(handle);
+    return () => { clearTimeout(handle); controller.abort(); };
   }, [medQuery]);
 
   useEffect(() => {
