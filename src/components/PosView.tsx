@@ -75,20 +75,15 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const medicineSearchRequest = useRef(0);
 
   const loadPosData = async () => {
-    const [meds, custs, held] = await Promise.all([
-      apiFetch<Medicine[]>('/api/medicines?status=ACTIVE&limit=35'),
+    const [custs, held] = await Promise.all([
       apiFetch<Customer[]>('/api/customers'),
       apiFetch<HeldSale[]>('/api/pos/held'),
     ]);
-    setMedicines(meds);
     setCustomers(custs);
     setHeldSales(held);
     const walkIn = custs.find((c) => c.isWalkIn);
     if (walkIn && !custs.some((c) => c.id === customerId)) {
       setCustomerId(walkIn.id);
-    }
-    if (meds.length > 0 && (!selectedMed || !meds.some((m) => m.id === selectedMed.id))) {
-      setSelectedMed(meds[0]);
     }
   };
 
