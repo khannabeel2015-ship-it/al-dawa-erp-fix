@@ -1516,7 +1516,7 @@ export function createApiRouter(): express.Router {
             if (!Number.isSafeInteger(itemCogsPaisas)) throw new Error(`Cost calculation is too large for ${med.name}.`);
           }
 
-          if (settings.profitProtectionEnabled && unitPricePaisas * item.qty < itemCogsPaisas) {
+          if (item.unitPricePaisas !== undefined && unitPricePaisas * item.qty < itemCogsPaisas) {
             throw new Error(`Retail price for ${med.name} cannot be below actual purchase cost of selected stock.`);
           }
           if (settings.profitProtectionEnabled && lineTotalPaisas < itemCogsPaisas) {
