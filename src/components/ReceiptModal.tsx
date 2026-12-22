@@ -122,7 +122,7 @@ export function ReceiptModal({ sale, previousBalancePaisas, settings, onClose }:
               </div>
               {sale.discountPaisas > 0 && (
                 <div className="flex justify-between">
-                  <span>Discount ({sale.discountPercent}%):</span>
+                  <span>Discount:</span>
                   <span>-{formatPkr(sale.discountPaisas)}</span>
                 </div>
               )}
@@ -140,7 +140,7 @@ export function ReceiptModal({ sale, previousBalancePaisas, settings, onClose }:
 
             <div className="space-y-0.5 tabular-nums text-[10px]">
               <div className="flex justify-between">
-                <span>Paid ({sale.paymentMethod}):</span>
+                <span>{sale.paymentMethod === 'CREDIT' ? 'Cash Received:' : 'Paid / Cash Received:'}</span>
                 <span>{formatPkr(sale.paidPaisas)}</span>
               </div>
               {sale.changePaisas > 0 && (
