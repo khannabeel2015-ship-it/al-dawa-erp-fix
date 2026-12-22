@@ -151,30 +151,46 @@ export function TransactionsModules({
   const purchaseFormRef = useRef<HTMLFormElement>(null);
 
   const loadData = async () => {
-    const [pList, sList, srList, prList, meds, supps, bats] = await Promise.all([
-      apiFetch<Purchase[]>('/api/purchases'),
+    if (mode === 'purchases') {
+      // Purchase entry/history does not need to download the sales ledger.
+      const [pList, prList, meds, supps, bats] = await Promise.all([
+        apiFetch<Purchase[]>('/api/purchases'),
+        apiFetch<PurchaseReturn[]>('/api/purchase-returns'),
+        apiFetch<Medicine[]>('/api/medicines'),
+        apiFetch<Supplier[]>('/api/suppliers'),
+        apiFetch<MedicineBatch[]>('/api/batches'),
+      ]);
+      setPurchases(pList);
+      setPurchaseReturns(prList);
+      setMedicines(meds);
+      setSuppliers(supps);
+      setBatches(bats);
+      setSales([]);
+      setSalesReturns([]);
+      setSaleDetail(null);
+
+      if (!purSupplierId && supps.length > 0) setPurSupplierId(String(supps[0].id));
+      if (!prSupplierId && supps.length > 0) setPrSupplierId(String(supps[0].id));
+      if (!prBatchId && bats.length > 0) setPrBatchId(String(bats[0].id));
+      if (purItems.length === 0 && meds.length > 0) {
+        const unit = getEnabledUnits(meds[0]).slice(-1)[0];
+        setPurItems([{ ...createPurchaseEntryItem(meds[0], unit), qty: '5' }]);
+      }
+      return;
+    }
+
+    // Sales History only needs the sales ledger, returns and the selected invoice.
+    const [sList, srList] = await Promise.all([
       apiFetch<Sale[]>('/api/sales'),
       apiFetch<SalesReturn[]>('/api/sales-returns'),
-      apiFetch<PurchaseReturn[]>('/api/purchase-returns'),
-      apiFetch<Medicine[]>('/api/medicines'),
-      apiFetch<Supplier[]>('/api/suppliers'),
-      apiFetch<MedicineBatch[]>('/api/batches'),
     ]);
-    setPurchases(pList);
     setSales(sList);
     setSalesReturns(srList);
-    setPurchaseReturns(prList);
-    setMedicines(meds);
-    setSuppliers(supps);
-    setBatches(bats);
-
-    if (!purSupplierId && supps.length > 0) setPurSupplierId(String(supps[0].id));
-    if (!prSupplierId && supps.length > 0) setPrSupplierId(String(supps[0].id));
-    if (!prBatchId && bats.length > 0) setPrBatchId(String(bats[0].id));
-    if (purItems.length === 0 && meds.length > 0) {
-      const unit = getEnabledUnits(meds[0]).slice(-1)[0];
-      setPurItems([{ ...createPurchaseEntryItem(meds[0], unit), qty: '5' }]);
-    }
+    setPurchases([]);
+    setPurchaseReturns([]);
+    setMedicines([]);
+    setSuppliers([]);
+    setBatches([]);
 
     const detailId = selectedSaleId || sList[0]?.id;
     if (detailId) {
@@ -184,6 +200,8 @@ export function TransactionsModules({
         setRetSaleId(String(detailId));
         setRetSaleData(d);
       }
+    } else {
+      setSaleDetail(null);
     }
   };
 

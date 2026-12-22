@@ -107,19 +107,35 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const medFormRef = useRef<HTMLFormElement>(null);
 
   const loadData = async () => {
-    const [meds, bat, mov, meta, supp] = await Promise.all([
+    if (mode === 'medicines') {
+      // The medicine catalogue needs its form metadata, but not the stock
+      // movement and batch ledgers. Keep those large lists out of this screen.
+      const [meds, meta, supp] = await Promise.all([
+        apiFetch<Medicine[]>('/api/medicines'),
+        apiFetch<{ categories: MedicineCategory[]; manufacturers: Manufacturer[] }>('/api/medicines/meta'),
+        apiFetch<Supplier[]>('/api/suppliers'),
+      ]);
+      setMedicines(meds);
+      setCategories(meta.categories);
+      setManufacturers(meta.manufacturers);
+      setSuppliers(supp);
+      setBatches([]);
+      setMovements([]);
+      return;
+    }
+
+    // Stock Management only needs medicine, batch and movement records.
+    const [meds, bat, mov] = await Promise.all([
       apiFetch<Medicine[]>('/api/medicines'),
       apiFetch<MedicineBatch[]>('/api/batches'),
       apiFetch<StockMovement[]>('/api/stock-movements'),
-      apiFetch<{ categories: MedicineCategory[]; manufacturers: Manufacturer[] }>('/api/medicines/meta'),
-      apiFetch<Supplier[]>('/api/suppliers'),
     ]);
     setMedicines(meds);
     setBatches(bat);
     setMovements(mov);
-    setCategories(meta.categories);
-    setManufacturers(meta.manufacturers);
-    setSuppliers(supp);
+    setCategories([]);
+    setManufacturers([]);
+    setSuppliers([]);
     if (!adjBatchId && bat.length > 0) setAdjBatchId(String(bat[0].id));
   };
 
