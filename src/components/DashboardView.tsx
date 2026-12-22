@@ -17,7 +17,7 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
   const [loadError, setLoadError] = useState('');
   const loadRequestId = useRef(0);
 
-  const loadDashboard = async () => {
+  const loadDashboard = async (signal: AbortSignal) => {
     const requestId = ++loadRequestId.current;
     setLoading(true);
     setLoadError('');
@@ -26,18 +26,19 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
         preset === 'custom'
           ? `preset=custom&from=${encodeURIComponent(customFrom)}&to=${encodeURIComponent(customTo)}`
           : `preset=${preset}`;
-      const res = await apiFetch<DashboardSummary>(`/api/dashboard?${qs}`);
+      const res = await apiFetch<DashboardSummary>(`/api/dashboard?${qs}`, { signal });
       if (requestId === loadRequestId.current) setData(res);
     } catch (error) {
-      if (requestId === loadRequestId.current) setLoadError((error as Error).message || 'Dashboard data could not be loaded.');
+      if (!signal.aborted && requestId === loadRequestId.current) setLoadError((error as Error).message || 'Dashboard data could not be loaded.');
     } finally {
       if (requestId === loadRequestId.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadDashboard();
-    return () => { loadRequestId.current += 1; };
+    const controller = new AbortController();
+    void loadDashboard(controller.signal);
+    return () => { loadRequestId.current += 1; controller.abort(); };
   }, [preset, customFrom, customTo]);
 
   const kpis = data
