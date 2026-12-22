@@ -105,8 +105,12 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const searchInputRef = useRef<HTMLInputElement>(null);
   const medNameInputRef = useRef<HTMLInputElement>(null);
   const medFormRef = useRef<HTMLFormElement>(null);
+  const loadRequestId = useRef(0);
 
   const loadData = async () => {
+    const requestId = ++loadRequestId.current;
+    setErr('');
+    try {
     if (mode === 'medicines') {
       // The medicine catalogue needs its form metadata, but not the stock
       // movement and batch ledgers. Keep those large lists out of this screen.
@@ -115,6 +119,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
         apiFetch<{ categories: MedicineCategory[]; manufacturers: Manufacturer[] }>('/api/medicines/meta'),
         apiFetch<Supplier[]>('/api/suppliers'),
       ]);
+      if (requestId !== loadRequestId.current) return;
       setMedicines(meds);
       setCategories(meta.categories);
       setManufacturers(meta.manufacturers);
@@ -130,6 +135,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
       apiFetch<MedicineBatch[]>('/api/batches'),
       apiFetch<StockMovement[]>('/api/stock-movements'),
     ]);
+    if (requestId !== loadRequestId.current) return;
     setMedicines(meds);
     setBatches(bat);
     setMovements(mov);
@@ -137,10 +143,14 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     setManufacturers([]);
     setSuppliers([]);
     if (!adjBatchId && bat.length > 0) setAdjBatchId(String(bat[0].id));
+    } catch (error) {
+      if (requestId === loadRequestId.current) setErr((error as Error).message || 'Could not load inventory data.');
+    }
   };
 
   useEffect(() => {
     void loadData();
+    return () => { loadRequestId.current += 1; };
   }, [mode]);
 
   useEffect(() => {
