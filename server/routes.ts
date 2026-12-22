@@ -1557,7 +1557,7 @@ export function createApiRouter(): express.Router {
         const finalGrandTotalPaisas = Math.max(0, grandTotalPaisas - requestedCashDiscountPaisas);
         const finalDiscountPercent = subtotalPaisas > 0 ? (totalDiscountPaisas / subtotalPaisas) * 100 : 0;
         const appliedPaidPaisas = Math.min(finalGrandTotalPaisas, paidInputPaisas);
-        const changePaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.max(0, paidInputPaisas - finalGrandTotalPaisas);
+        const changePaisas = Math.max(0, paidInputPaisas - finalGrandTotalPaisas);
         const creditPaisas = Math.max(0, finalGrandTotalPaisas - appliedPaidPaisas);
 
         if (creditPaisas > 0) {
