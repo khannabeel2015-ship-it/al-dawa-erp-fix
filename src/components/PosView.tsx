@@ -1118,7 +1118,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                     className="w-full px-2.5 py-1.5 text-sm font-mono font-semibold border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                   />
                 </div>
-              ) : null}
+              )}
 
               {cashDiscountBlocked && <div className="text-[11px] text-red-700">Cash shortfall discount exceeds the allowed limit. Increase cash received or reduce the discount.</div>}
               <div className="bg-[#F3F5F9] border border-[#E2E8F0] rounded p-2 space-y-1 text-xs tabular-nums">
