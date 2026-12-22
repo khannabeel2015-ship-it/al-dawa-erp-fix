@@ -2608,17 +2608,13 @@ export function createApiRouter(): express.Router {
     const { name, phone, address, creditLimitPaisas, notes } = req.body as Record<string, unknown>;
     runInTransaction((tx) => {
       tx.prepare('UPDATE customers SET name = ?, phone = ?, address = ?, credit_limit_paisas = ?, notes = ? WHERE id = ?').run(
-        String(name || '').trim(),
-        String(phone || '').trim(),
-        String(address || '').trim(),
-        Math.max(0, Math.round(Number(creditLimitPaisas || 0))),
-        String(notes || ''),
-        id
+        String(name || '').trim(), String(phone || '').trim(), String(address || '').trim(),
+        Math.max(0, Math.round(Number(creditLimitPaisas || 0))), String(notes || ''), id
       );
       writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_CUSTOMER', 'customer', id, `Updated customer ${String(name || '').trim()}`);
     });
     res.json({ ok: true });
-  });
+  });;
 
   router.get('/customers/:id/ledger', (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -2775,18 +2771,13 @@ export function createApiRouter(): express.Router {
     const { name, company, contactPerson, phone, address, notes } = req.body as Record<string, unknown>;
     runInTransaction((tx) => {
       tx.prepare('UPDATE suppliers SET name = ?, company = ?, contact_person = ?, phone = ?, address = ?, notes = ? WHERE id = ?').run(
-        String(name || '').trim(),
-        String(company || '').trim(),
-        String(contactPerson || '').trim(),
-        String(phone || '').trim(),
-        String(address || '').trim(),
-        String(notes || ''),
-        id
+        String(name || '').trim(), String(company || '').trim(), String(contactPerson || '').trim(),
+        String(phone || '').trim(), String(address || '').trim(), String(notes || ''), id
       );
       writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_SUPPLIER', 'supplier', id, `Updated supplier ${String(name || '').trim()}`);
     });
     res.json({ ok: true });
-  });
+  });;
 
   router.get('/suppliers/:id/ledger', (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -3143,21 +3134,13 @@ export function createApiRouter(): express.Router {
 
   router.post('/roles', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const { name, description, permissions } = req.body as { name?: string; description?: string; permissions?: PermissionKey[] };
-    if (!name?.trim()) {
-      res.status(400).json({ error: 'Role name is required.' });
-      return;
-    }
+    if (!name?.trim()) { res.status(400).json({ error: 'Role name is required.' }); return; }
     const cleanName = name.trim();
     const existing = getDb().prepare('SELECT id FROM roles WHERE lower(name) = lower(?)').get(cleanName);
-    if (existing) {
-      res.status(409).json({ error: 'A role with this name already exists. Please choose a different name.' });
-      return;
-    }
+    if (existing) { res.status(409).json({ error: 'A role with this name already exists. Please choose a different name.' }); return; }
     try {
       const id = runInTransaction((tx) => {
-        const r = tx.prepare('INSERT INTO roles (name, description, permissions_json) VALUES (?, ?, ?)').run(
-          cleanName, description || '', JSON.stringify(permissions || [])
-        );
+        const r = tx.prepare('INSERT INTO roles (name, description, permissions_json) VALUES (?, ?, ?)').run(cleanName, description || '', JSON.stringify(permissions || []));
         const roleId = Number(r.lastInsertRowid);
         writeAuditLog(tx, req.user!.id, req.user!.username, 'CREATE_ROLE', 'role', roleId, `Created role ${cleanName}`);
         return roleId;
@@ -3167,78 +3150,41 @@ export function createApiRouter(): express.Router {
       console.error('Create custom role failed:', err);
       res.status(500).json({ error: 'Could not create custom role: ' + (err as Error).message });
     }
-  });
+  });;
+
+  router.put('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const { permissions, description } = req.body as { permissions?: PermissionKey[]; description?: string };
+    runInTransaction((tx) => {
+      tx.prepare('UPDATE roles SET permissions_json = ?, description = COALESCE(?, description) WHERE id = ?').run(
+        JSON.stringify(permissions || []), description ?? null, id
+      );
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_ROLE', 'role', id, `Updated role #${id} permissions`);
+    });
+    res.json({ ok: true });
+  });;
 
   router.delete('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      res.status(400).json({ error: 'Invalid role ID.' });
-      return;
-    }
+    if (!Number.isInteger(id) || id <= 0) { res.status(400).json({ error: 'Invalid role ID.' }); return; }
     const db = getDb();
     const role = db.prepare('SELECT id, name FROM roles WHERE id = ?').get(id) as { id: number; name: string } | undefined;
     if (!role) { res.status(404).json({ error: 'Role not found.' }); return; }
-    if (role.name.toLowerCase() === 'administrator') {
-      res.status(400).json({ error: 'The Administrator role is protected.' });
-      return;
-    }
+    if (role.name.toLowerCase() === 'administrator') { res.status(400).json({ error: 'The Administrator role is protected.' }); return; }
     const assigned = db.prepare(`SELECT COUNT(*) AS c FROM users WHERE role_id = ? AND substr(username, 1, 13) <> 'deleted_user_'`).get(id) as { c: number };
     if (assigned.c > 0) {
       res.status(409).json({ error: 'This role is assigned to one or more users. Change those users to another role before deleting it.' });
       return;
     }
     const adminRole = db.prepare("SELECT id FROM roles WHERE lower(name) = 'administrator'").get() as { id: number } | undefined;
-    if (!adminRole) {
-      res.status(409).json({ error: 'Cannot delete this role because the protected Administrator role is missing.' });
-      return;
-    }
+    if (!adminRole) { res.status(409).json({ error: 'Cannot delete this role because the protected Administrator role is missing.' }); return; }
     runInTransaction((tx) => {
       tx.prepare("UPDATE users SET role_id = ? WHERE role_id = ? AND substr(username, 1, 13) = 'deleted_user_'").run(adminRole.id, id);
       tx.prepare('DELETE FROM roles WHERE id = ?').run(id);
       writeAuditLog(tx, req.user!.id, req.user!.username, 'DELETE_ROLE', 'role', id, `Deleted custom role ${role.name}`);
     });
     res.json({ ok: true });
-  });
-
-  router.delete('/roles/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      res.status(400).json({ error: 'Invalid role ID.' });
-      return;
-    }
-    const db = getDb();
-    const role = db.prepare('SELECT id, name FROM roles WHERE id = ?').get(id) as
-      | { id: number; name: string }
-      | undefined;
-    if (!role) {
-      res.status(404).json({ error: 'Role not found.' });
-      return;
-    }
-    if (role.name.toLowerCase() === 'administrator') {
-      res.status(400).json({ error: 'The Administrator role is protected.' });
-      return;
-    }
-    const assigned = db.prepare(
-      `SELECT COUNT(*) AS c FROM users
-       WHERE role_id = ? AND substr(username, 1, 13) <> 'deleted_user_'`
-    ).get(id) as { c: number };
-    if (assigned.c > 0) {
-      res.status(409).json({ error: 'This role is assigned to one or more users. Change those users to another role before deleting it.' });
-      return;
-    }
-    // Deleted accounts are anonymized and hidden from the user list. Reassign their
-    // now-inactive login rows to Administrator so the role can be removed safely;
-    // historical sales and audit rows retain their original user IDs.
-    const adminRole = db.prepare("SELECT id FROM roles WHERE lower(name) = 'administrator'").get() as { id: number } | undefined;
-    if (!adminRole) {
-      res.status(409).json({ error: 'Cannot delete this role because the protected Administrator role is missing.' });
-      return;
-    }
-    db.prepare("UPDATE users SET role_id = ? WHERE role_id = ? AND substr(username, 1, 13) = 'deleted_user_'").run(adminRole.id, id);
-    db.prepare('DELETE FROM roles WHERE id = ?').run(id);
-    writeAuditLog(db, req.user!.id, req.user!.username, 'DELETE_ROLE', 'role', id, `Deleted custom role ${role.name}`);
-    res.json({ ok: true });
-  });
+  });;
 
   router.get('/users', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const db = getDb();
@@ -3272,8 +3218,7 @@ export function createApiRouter(): express.Router {
   router.post('/users', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const { username, fullName, password, roleId } = req.body as { username?: string; fullName?: string; password?: string; roleId?: number };
     if (!username?.trim() || !fullName?.trim() || !password || password.length < 4 || !roleId) {
-      res.status(400).json({ error: 'Username, full name, password (min 4 chars), and role are required.' });
-      return;
+      res.status(400).json({ error: 'Username, full name, password (min 4 chars), and role are required.' }); return;
     }
     const db = getDb();
     const dup = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username.trim());
@@ -3287,7 +3232,26 @@ export function createApiRouter(): express.Router {
       return userId;
     });
     res.status(201).json({ id });
-  });
+  });;
+
+  router.put('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const { fullName, roleId, active, newPassword } = req.body as { fullName?: string; roleId?: number; active?: boolean; newPassword?: string };
+    const db = getDb();
+    const target = db.prepare('SELECT username, role_id FROM users WHERE id = ?').get(id) as { username: string; role_id: number } | undefined;
+    if (!target) { res.status(404).json({ error: 'User not found.' }); return; }
+    const safeRoleId = target.username === 'admin' ? target.role_id : Number(roleId);
+    const safeActive = target.username === 'admin' ? 1 : (active ? 1 : 0);
+    runInTransaction((tx) => {
+      if (newPassword && newPassword.length >= 4) {
+        tx.prepare('UPDATE users SET full_name = ?, role_id = ?, active = ?, password_hash = ? WHERE id = ?').run(String(fullName || '').trim(), safeRoleId, safeActive, hashPassword(newPassword), id);
+      } else {
+        tx.prepare('UPDATE users SET full_name = ?, role_id = ?, active = ? WHERE id = ?').run(String(fullName || '').trim(), safeRoleId, safeActive, id);
+      }
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'UPDATE_USER', 'user', id, `Updated user #${id}`);
+    });
+    res.json({ ok: true });
+  });;
 
   router.delete('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
@@ -3307,29 +3271,7 @@ export function createApiRouter(): express.Router {
       writeAuditLog(tx, req.user!.id, req.user!.username, 'DELETE_USER', 'user', id, `Revoked and anonymized user ${target.username}`);
     });
     res.json({ ok: true });
-  });
-
-  router.delete('/users/:id', requirePerm('users'), (req: AuthedRequest, res: Response) => {
-    const id = Number(req.params.id);
-    const db = getDb();
-    const target = db.prepare('SELECT id, username, role_id FROM users WHERE id = ?').get(id) as
-      | { id: number; username: string; role_id: number }
-      | undefined;
-    if (!target) { res.status(404).json({ error: 'User not found.' }); return; }
-    if (id === req.user!.id) { res.status(400).json({ error: 'You cannot delete your own signed-in account.' }); return; }
-    if (target.username === 'admin') { res.status(400).json({ error: 'The primary admin account is protected.' }); return; }
-    const role = db.prepare('SELECT name FROM roles WHERE id = ?').get(target.role_id) as { name: string } | undefined;
-    if (role?.name === 'Administrator') {
-      const count = db.prepare("SELECT COUNT(*) AS c FROM users u JOIN roles r ON r.id=u.role_id WHERE r.name='Administrator' AND u.active=1").get() as { c: number };
-      if (count.c <= 1) { res.status(400).json({ error: 'At least one active Administrator must remain.' }); return; }
-    }
-    // Retain the user row so historical sales and audit records keep their attribution,
-    // but permanently revoke access and anonymize the account.
-    db.prepare('UPDATE users SET username = ?, full_name = ?, active = 0, password_hash = ? WHERE id = ?')
-      .run('deleted_user_' + id, 'Deleted User', hashPassword(genSeqRef('DISABLED')), id);
-    writeAuditLog(db, req.user!.id, req.user!.username, 'DELETE_USER', 'user', id, `Revoked and anonymized user ${target.username}`);
-    res.json({ ok: true });
-  });
+  });;
 
   router.post('/admin/reset-test-data', (req: AuthedRequest, res: Response) => {
     if (req.user!.roleName !== 'Administrator') { res.status(403).json({ error: 'Only an Administrator can reset test data.' }); return; }
