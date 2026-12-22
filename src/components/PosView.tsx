@@ -30,6 +30,187 @@ interface PosViewProps {
   onSaleCompleted: () => void;
 }
 
+
+interface PosMedicineEntryRowProps {
+  inputRef: (element: HTMLInputElement | null) => void;
+  selectedUnit: SellingUnit;
+  onUnitChange: (unit: SellingUnit) => void;
+  onSelected: (medicine: Medicine) => void;
+  onAdd: (medicine: Medicine, unit: SellingUnit, qty: number) => boolean;
+}
+
+function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected, onAdd }: PosMedicineEntryRowProps) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Medicine[]>([]);
+  const [picked, setPicked] = useState<Medicine | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [qty, setQty] = useState('1');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (picked || q.length < 2) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const found = await apiFetch<Medicine[]>(`/api/medicines?status=ACTIVE&limit=12&q=${encodeURIComponent(q)}`, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setResults(found);
+          setActiveIndex(0);
+        }
+      } catch {
+        if (!controller.signal.aborted) setResults([]);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, 140);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query, picked]);
+
+  const choose = (medicine: Medicine) => {
+    setPicked(medicine);
+    setQuery(medicine.name);
+    setResults([]);
+    const units = getEnabledUnits(medicine);
+    if (!units.includes(selectedUnit)) onUnitChange(units[0]);
+    onSelected(medicine);
+  };
+
+  const addPicked = () => {
+    if (!picked) return;
+    const units = getEnabledUnits(picked);
+    const unit = units.includes(selectedUnit) ? selectedUnit : units[0];
+    const count = Math.max(1, parseInt(qty, 10) || 1);
+    if (onAdd(picked, unit, count)) {
+      setQuery('');
+      setPicked(null);
+      setResults([]);
+      setQty('1');
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-pos-entry-search="true"]')?.focus());
+    }
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown' && results.length > 0) {
+      event.preventDefault();
+      setActiveIndex((current) => (current + 1) % results.length);
+    } else if (event.key === 'ArrowUp' && results.length > 0) {
+      event.preventDefault();
+      setActiveIndex((current) => (current - 1 + results.length) % results.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (picked) {
+        addPicked();
+      } else if (results.length > 0) {
+        choose(results[Math.min(activeIndex, results.length - 1)]);
+      }
+    } else if (event.key === 'Escape' && results.length > 0) {
+      event.preventDefault();
+      setResults([]);
+    }
+  };
+
+  return (
+    <>
+      <tr className="bg-[#F8FAFC] border-t-2 border-[#3978D5]/30">
+        <td className="px-2 py-2 text-center font-mono text-[#64748B]">+</td>
+        <td className="px-2 py-2 min-w-[230px]">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              ref={inputRef}
+              data-pos-entry-search="true"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPicked(null);
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder="Search medicine or scan barcode..."
+              autoComplete="off"
+              className="w-full pl-8 pr-2 py-2 text-xs border border-[#CBD5E1] rounded-md bg-white text-[#172B4D] focus:border-[#3978D5]"
+            />
+          </div>
+          {picked && (
+            <div className="mt-1 text-[10px] text-[#64748B]">
+              Stock: {formatMedicineStock(picked)}{picked.nearestExpiry ? ` · Nearest expiry ${picked.nearestExpiry}` : ''}
+            </div>
+          )}
+        </td>
+        <td className="px-2 py-2">
+          <select
+            value={picked && !getEnabledUnits(picked).includes(selectedUnit) ? getEnabledUnits(picked)[0] : selectedUnit}
+            disabled={!picked}
+            onChange={(event) => onUnitChange(event.target.value as SellingUnit)}
+            className="w-full px-1.5 py-2 text-[11px] border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100"
+          >
+            {(picked ? getEnabledUnits(picked) : ['TABLET', 'STRIP', 'BOX'] as SellingUnit[]).map((unit) => (
+              <option key={unit} value={unit}>{picked ? getUnitLabel(picked, unit) : unit}</option>
+            ))}
+          </select>
+        </td>
+        <td className="px-2 py-2">
+          <input
+            type="number"
+            min={1}
+            value={qty}
+            onChange={(event) => setQty(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter' && picked) { event.preventDefault(); addPicked(); } }}
+            className="w-14 px-1.5 py-2 text-center text-xs border border-[#E2E8F0] rounded font-mono"
+          />
+        </td>
+        <td className="px-2 py-2 text-right text-[#94A3B8]">—</td>
+        <td className="px-2 py-2 text-right text-[#94A3B8]">—</td>
+        <td className="px-2 py-2 text-right">
+          <button
+            type="button"
+            disabled={!picked}
+            onClick={addPicked}
+            className="px-3 py-2 rounded-md bg-[#3978D5] text-white text-[11px] font-semibold disabled:opacity-40 hover:bg-[#2D63B5]"
+          >
+            Add · Shift+Enter
+          </button>
+        </td>
+        <td className="px-2 py-2 text-center text-[#94A3B8]"> </td>
+      </tr>
+      {!picked && (loading || results.length > 0) && (
+        <tr>
+          <td colSpan={8} className="px-3 pb-2">
+            <div className="ml-6 border border-[#D8E2F0] rounded-md bg-white shadow-sm overflow-hidden">
+              <div className="px-3 py-1.5 bg-[#F3F5F9] text-[10px] font-semibold tracking-wide text-[#64748B]">
+                {loading ? 'SEARCHING MEDICINES…' : `SUGGESTIONS · ${results.length} MATCHES · ↑↓ TO NAVIGATE`}
+              </div>
+              {results.map((medicine, index) => (
+                <button
+                  key={medicine.id}
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(medicine)}
+                  className={`w-full px-3 py-2 flex items-center justify-between gap-3 text-left border-t border-[#EEF2F7] ${index === activeIndex ? 'bg-[#EAF2FF]' : 'hover:bg-[#F8FAFC]'}`}
+                >
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-[#172B4D] truncate">{medicine.name}</span>
+                    <span className="block text-[10px] text-[#64748B] truncate">{[medicine.genericName, medicine.strength, medicine.brand].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="block text-[11px] font-mono font-semibold text-[#172B4D]">{formatMedicineStock(medicine)}</span>
+                    <span className="block text-[10px] text-[#64748B]">Available stock</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -217,9 +398,9 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
 
 
-  const addMedicineToCart = (med: Medicine, unit: SellingUnit, qtyNum: number) => {
+  const addMedicineToCart = (med: Medicine, unit: SellingUnit, qtyNum: number): boolean => {
     setErrorMsg('');
-    if (!Number.isFinite(qtyNum) || qtyNum <= 0) return;
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) return false;
 
     const unitFactor = getUnitFactor(med, unit);
     const neededBase = Math.round(qtyNum * unitFactor);
@@ -231,7 +412,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       setErrorMsg(
         `Insufficient stock for ${med.name}. Stock Available: ${formatMedicineStock(med)}.`
       );
-      return;
+      return false;
     }
 
     setCart((prev) => {
@@ -245,6 +426,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       return [...prev, { uid, medicine: med, unit, qty: qtyNum, lineDiscountPaisas: 0 }];
     });
     setQtyInput('1');
+    return true;
   };
 
   const handleBarcodeOrEnter = async () => {
@@ -603,41 +785,20 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
   return (
     <div className="flex flex-col h-[calc(100vh-104px)] min-h-[640px] gap-2.5">
-      {/* Top Shortcut & Action Strip */}
-      <div className="bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#64748B]">
-          <span><strong className="font-mono text-[#172B4D]">F2</strong> New Sale</span>
-          <span><strong className="font-mono text-[#172B4D]">F3</strong> Search</span>
-          <span><strong className="font-mono text-[#172B4D]">F4</strong> Customer</span>
-          <span><strong className="font-mono text-[#172B4D]">Shift+Enter</strong> Add to Cart</span>
-          <span><strong className="font-mono text-[#172B4D]">Alt+1/2/3</strong> Tab/Strip/Box</span>
-          <span><strong className="font-mono text-[#172B4D]">F5</strong> Complete</span>
-          <span><strong className="font-mono text-[#172B4D]">F6</strong> Save &amp; Print</span>
-          <span><strong className="font-mono text-[#172B4D]">F7</strong> Hold</span>
-          <span><strong className="font-mono text-[#172B4D]">F8</strong> Payment</span>
-          <span><strong className="font-mono text-[#172B4D]">F9</strong> Last Bill</span>
+      {/* POS status and bill controls */}
+      <div className="bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-[#172B4D]">New Sale · Medicine Billing</div>
+          <div className="text-[10px] text-[#64748B]">Search directly in the next table row. Suggestions stay attached to that row.</div>
         </div>
-
-        <div className="flex items-center gap-2">
-          {statusNotice && <span className="text-xs font-medium text-[#16A34A] mr-2">{statusNotice}</span>}
-          <button
-            type="button"
-            onClick={() => setShowHeldDrawer((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium border border-[#E2E8F0] rounded bg-[#F3F5F9] hover:bg-slate-200/70 text-[#172B4D] cursor-pointer"
-          >
-            <PlayCircle className="w-3.5 h-3.5 text-[#3978D5]" />
-            Held ({heldSales.length})
+        <div className="flex items-center gap-2 shrink-0">
+          {statusNotice && <span className="text-xs font-medium text-[#16A34A] mr-1">{statusNotice}</span>}
+          <button type="button" onClick={() => setShowHeldDrawer((v) => !v)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] rounded bg-[#F3F5F9] hover:bg-slate-200/70 text-[#172B4D] cursor-pointer">
+            <PlayCircle className="w-3.5 h-3.5 text-[#3978D5]" /> Held ({heldSales.length})
           </button>
-          {lastSale && (
-            <button
-              type="button"
-              onClick={() => setReceiptSale(lastSale)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium border border-[#E2E8F0] rounded bg-white hover:bg-[#F3F5F9] text-[#172B4D] cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5 text-[#64748B]" />
-              Print Last ({lastSale.invoiceNo})
-            </button>
-          )}
+          {lastSale && <button type="button" onClick={() => setReceiptSale(lastSale)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] rounded bg-white hover:bg-[#F3F5F9] text-[#172B4D] cursor-pointer">
+            <Printer className="w-3.5 h-3.5 text-[#64748B]" /> Print Last
+          </button>}
         </div>
       </div>
 
@@ -649,132 +810,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
       {/* 3-Column POS Workspace */}
       <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
-        {/* LEFT AREA: Medicine Search + Suggestions + 3-Unit Selector */}
-        <div className="col-span-12 lg:col-span-4 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0">
-          <div className="p-3 border-b border-[#E2E8F0] shrink-0">
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                ref={medSearchRef}
-                type="text"
-                value={medQuery}
-                onChange={(e) => setMedQuery(e.target.value)}
-                onKeyDown={handleMedSearchKeyDown}
-                placeholder="Type medicine, generic, or scan barcode (F3) · Enter select · Shift+Enter add"
-                className="w-full pl-9 pr-3 py-2 text-xs border border-[#E2E8F0] rounded bg-white text-[#172B4D] focus:outline-none focus:border-[#3978D5]"
-                autoFocus
-              />
-            </div>
-          </div>
-
-          {/* Suggestions List */}
-          <div ref={medListRef} className="flex-1 overflow-y-auto divide-y divide-[#E2E8F0]">
-            {filteredMedicines.map((m) => {
-              const isSelected = selectedMed?.id === m.id;
-              const isLow = m.totalStockBase <= m.minStockBase;
-              return (
-                <button
-                  key={m.id}
-                  data-med-id={m.id}
-                  type="button"
-                  onClick={() => { setSelectedMed(m); setSelectedUnit(getEnabledUnits(m)[1] || getEnabledUnits(m)[0]); }}
-                  onDoubleClick={() => addMedicineToCart(m, selectedUnit, parseInt(qtyInput, 10) || 1)}
-                  className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
-                    isSelected ? 'bg-[#3978D5]/10' : 'hover:bg-[#F3F5F9]'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#172B4D] truncate">
-                        {m.name} {m.strength && !m.name.includes(m.strength) ? m.strength : ''}
-                      </div>
-                      <div className="text-[11px] text-[#64748B] truncate">
-                        {m.genericName} · Rack {m.rackLocation || '-'}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className={`text-[11px] font-mono font-semibold tabular-nums ${isLow ? 'text-[#D97706]' : 'text-[#16A34A]'}`}>
-                        {formatThreeUnitStock(m.totalStockBase, m.boxToStrip, m.stripToTablet)}
-                      </div>
-                      <div className="text-[10px] font-mono text-[#64748B]">
-                        Strip {formatPkr(m.stripPricePaisas, false)}
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Selected Medicine 3-Unit Control Deck */}
-          {selectedMed && (
-            <div className="p-3 border-t border-[#E2E8F0] bg-[#F3F5F9]/70 shrink-0 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-[#172B4D]">{selectedMed.name}</div>
-                  <div className="text-[11px] text-[#64748B]">
-                    1 Box = {selectedMed.boxToStrip} Strip · 1 Strip = {selectedMed.stripToTablet} Tab
-                    {selectedMed.nearestExpiry ? ` · Exp ${selectedMed.nearestExpiry}` : ''}
-                  </div>
-                </div>
-                <div className="text-[11px] font-mono text-[#172B4D] tabular-nums">
-                  {formatMedicineStock(selectedMed)}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5">
-                {getEnabledUnits(selectedMed).map((u, idx) => {
-                  const price = getUnitPricePaisas(selectedMed, u);
-                  const active = selectedUnit === u;
-                  return (
-                    <button
-                      key={u}
-                      type="button"
-                      onClick={() => setSelectedUnit(u)}
-                      className={`py-1.5 px-2 rounded border text-center transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#172B4D] text-white border-[#172B4D]'
-                          : 'bg-white text-[#172B4D] border-[#E2E8F0] hover:border-[#3978D5]'
-                      }`}
-                    >
-                      <div className="text-[11px] font-semibold">
-                        {getUnitLabel(selectedMed, u)}{' '}
-                        <span className="opacity-65 font-mono text-[9px]">Alt+{idx + 1}</span>
-                      </div>
-                      <div className={`text-[10px] font-mono tabular-nums ${active ? 'text-slate-200' : 'text-[#64748B]'}`}>
-                        {formatPkr(price)}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  aria-label="Quantity to add"
-                  value={qtyInput}
-                  onChange={(e) => setQtyInput(e.target.value)}
-                  className="w-20 px-2.5 py-2 text-xs font-mono border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    addMedicineToCart(selectedMed, selectedUnit, parseInt(qtyInput, 10) || 1);
-                    medSearchRef.current?.focus();
-                  }}
-                  className="flex-1 py-2 px-3 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded transition-colors cursor-pointer"
-                >
-                  Add {selectedUnit.toLowerCase()} to Cart (Shift+Enter)
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
         {/* CENTER AREA: Active Shopping Cart */}
-        <div className="col-span-12 lg:col-span-5 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0">
+        <div className="col-span-12 lg:col-span-9 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0">
           <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] flex items-center justify-between shrink-0">
             <div>
               <h3 className="text-sm font-semibold text-[#172B4D]">Sale Bill Items</h3>
@@ -806,7 +843,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             <table className="w-full text-xs">
               <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0] sticky top-0">
                 <tr>
-                  <th className="text-left font-semibold px-3 py-2">Medicine</th>
+                  <th className="text-left font-semibold px-3 py-2">Medicine / Batch Info</th>
                   <th className="text-left font-semibold px-2 py-2">Unit</th>
                   <th className="text-center font-semibold px-2 py-2">Qty</th>
                   <th className="text-right font-semibold px-2 py-2">Rate</th>
@@ -935,6 +972,13 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                     );
                   })
                 )}
+                <PosMedicineEntryRow
+                  inputRef={(element) => { medSearchRef.current = element; }}
+                  selectedUnit={selectedUnit}
+                  onUnitChange={setSelectedUnit}
+                  onSelected={(medicine) => setSelectedMed(medicine)}
+                  onAdd={(medicine, unit, qty) => addMedicineToCart(medicine, unit, qty)}
+                />
               </tbody>
             </table>
           </div>
@@ -1155,6 +1199,24 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
               Complete Sale &amp; Print (F6)
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Persistent POS keyboard shortcut footer */}
+      <div className="shrink-0 bg-[#172B4D] text-white rounded-lg px-3 py-2 flex items-center justify-between gap-3 no-print">
+        <div className="text-[10px] font-semibold tracking-wide text-slate-300 shrink-0">KEYBOARD SHORTCUTS</div>
+        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-[10px]">
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F2</kbd> New sale</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F3</kbd> Search</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F4</kbd> Customer</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">Alt+1/2/3</kbd> Unit</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">Shift+Enter</kbd> Add</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F5</kbd> Complete</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F6</kbd> Print</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F7</kbd> Hold</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F8</kbd> Payment</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F9</kbd> Last bill</span>
+          <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">Esc</kbd> Close</span>
         </div>
       </div>
 
