@@ -22,6 +22,7 @@ interface CartLine {
   unit: SellingUnit;
   qty: number;
   lineDiscountPaisas: number;
+  unitPriceOverridePaisas?: number;
 }
 
 interface PosViewProps {
@@ -74,20 +75,15 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const medicineSearchRequest = useRef(0);
 
   const loadPosData = async () => {
-    const [meds, custs, held] = await Promise.all([
-      apiFetch<Medicine[]>('/api/medicines?status=ACTIVE&limit=35'),
+    const [custs, held] = await Promise.all([
       apiFetch<Customer[]>('/api/customers'),
       apiFetch<HeldSale[]>('/api/pos/held'),
     ]);
-    setMedicines(meds);
     setCustomers(custs);
     setHeldSales(held);
     const walkIn = custs.find((c) => c.isWalkIn);
     if (walkIn && !custs.some((c) => c.id === customerId)) {
       setCustomerId(walkIn.id);
-    }
-    if (meds.length > 0 && (!selectedMed || !meds.some((m) => m.id === selectedMed.id))) {
-      setSelectedMed(meds[0]);
     }
   };
 
@@ -162,7 +158,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const subtotalPaisas = useMemo(
     () =>
       cart.reduce((acc, line) => {
-        const unitPrice = getUnitPricePaisas(line.medicine, line.unit);
+        const unitPrice = (line.unitPriceOverridePaisas ?? getUnitPricePaisas(line.medicine, line.unit));
         return acc + Math.max(0, Math.round(line.qty * unitPrice) - line.lineDiscountPaisas);
       }, 0),
     [cart]
@@ -171,7 +167,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const totalTaxPaisas = useMemo(
     () =>
       cart.reduce((acc, line) => {
-        const unitPrice = getUnitPricePaisas(line.medicine, line.unit);
+        const unitPrice = (line.unitPriceOverridePaisas ?? getUnitPricePaisas(line.medicine, line.unit));
         const lineNet = Math.max(0, Math.round(line.qty * unitPrice) - line.lineDiscountPaisas);
         return acc + Math.round((lineNet * line.medicine.taxPercent) / 100);
       }, 0),
@@ -192,17 +188,25 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const discPct = Math.max(0, parseFloat(discountPercent) || 0);
   const maxSafeInvoiceDiscountPaisas = Math.max(0, subtotalPaisas - estimatedCogsPaisas);
   const discountPaisas = Math.min(Math.round((subtotalPaisas * discPct) / 100), maxSafeInvoiceDiscountPaisas);
-  const grandTotalPaisas = Math.max(0, subtotalPaisas - discountPaisas + totalTaxPaisas);
+  const baseGrandTotalPaisas = Math.max(0, subtotalPaisas - discountPaisas + totalTaxPaisas);
 
   const effectivePaidPaisas = useMemo(() => {
-    if (paymentMethod === 'CREDIT') return 0;
+    if (paymentMethod === 'CREDIT') return paidRupees.trim() === '' ? 0 : toPaisas(paidRupees);
     if (paymentMethod === 'SPLIT') {
       return toPaisas(splitCash) + toPaisas(splitCard) + toPaisas(splitBank);
     }
-    return paidRupees.trim() === '' ? grandTotalPaisas : toPaisas(paidRupees);
-  }, [paymentMethod, paidRupees, splitCash, splitCard, splitBank, grandTotalPaisas]);
+    return paidRupees.trim() === '' ? baseGrandTotalPaisas : toPaisas(paidRupees);
+  }, [paymentMethod, paidRupees, splitCash, splitCard, splitBank, baseGrandTotalPaisas]);
 
-  const changePaisas = paymentMethod === 'CREDIT' ? 0 : Math.max(0, effectivePaidPaisas - grandTotalPaisas);
+  const safeCashDiscountPaisas = Math.min(
+    settings.profitProtectionEnabled ? Math.max(0, subtotalPaisas - discountPaisas - estimatedCogsPaisas) : baseGrandTotalPaisas,
+    Math.max(0, Math.round(subtotalPaisas * settings.maxDiscountPercent / 100) - discountPaisas)
+  );
+  const requestedCashDiscountPaisas = paymentMethod === 'CASH' ? Math.max(0, baseGrandTotalPaisas - effectivePaidPaisas) : 0;
+  const cashDiscountBlocked = requestedCashDiscountPaisas > safeCashDiscountPaisas;
+  const cashDiscountPaisas = Math.min(requestedCashDiscountPaisas, safeCashDiscountPaisas);
+  const grandTotalPaisas = Math.max(0, baseGrandTotalPaisas - cashDiscountPaisas);
+  const changePaisas = Math.max(0, effectivePaidPaisas - grandTotalPaisas);
   const remainingCreditPaisas = Math.max(0, grandTotalPaisas - effectivePaidPaisas);
 
 
@@ -297,6 +301,11 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     setErrorMsg('');
     setStatusNotice('');
 
+    if (paymentMethod === 'CASH' && cashDiscountBlocked) {
+      setErrorMsg(`Cash shortfall discount exceeds the configured/profit-safe limit. Maximum additional discount: ${formatPkr(safeCashDiscountPaisas)}.`);
+      return;
+    }
+
     if (discPct > settings.maxDiscountPercent) {
       setErrorMsg(`Discount ${discPct}% exceeds allowed maximum of ${settings.maxDiscountPercent}%.`);
       return;
@@ -320,6 +329,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
           unit: l.unit,
           qty: l.qty,
           lineDiscountPaisas: l.lineDiscountPaisas,
+          unitPricePaisas: l.unitPriceOverridePaisas,
         })),
       };
 
@@ -500,7 +510,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
         const nextUnit = selectedMed && getEnabledUnits(selectedMed).includes(requestedUnit) ? requestedUnit : (selectedMed ? getEnabledUnits(selectedMed)[0] : 'TABLET');
         setSelectedUnit(nextUnit);
         if (selectedCartUid) {
-          setCart((prev) => prev.map((l) => (l.uid === selectedCartUid ? { ...l, unit: nextUnit } : l)));
+          setCart((prev) => prev.map((l) => (l.uid === selectedCartUid ? { ...l, unit: nextUnit, unitPriceOverridePaisas: undefined } : l)));
         }
         return;
       }
@@ -808,7 +818,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   </tr>
                 ) : (
                   cart.map((line) => {
-                    const rate = getUnitPricePaisas(line.medicine, line.unit);
+                    const rate = line.unitPriceOverridePaisas ?? getUnitPricePaisas(line.medicine, line.unit);
                     const unitCost = Math.round((line.medicine.purchasePricePaisas * getUnitFactor(line.medicine, line.unit)) / getLargestUnitFactor(line.medicine));
                     const maxLineDiscount = Math.max(0, Math.round(line.qty * (rate - unitCost)));
                     const total = Math.max(0, Math.round(line.qty * rate) - line.lineDiscountPaisas);
@@ -832,7 +842,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                             value={line.unit}
                             onChange={(e) => {
                               const nextUnit = e.target.value as SellingUnit;
-                              setCart((prev) => prev.map((c) => (c.uid === line.uid ? { ...c, unit: nextUnit } : c)));
+                              setCart((prev) => prev.map((c) => (c.uid === line.uid ? { ...c, unit: nextUnit, unitPriceOverridePaisas: undefined } : c)));
                             }}
                             className="px-1.5 py-1 text-[11px] border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                           >
@@ -873,8 +883,23 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                             </button>
                           </div>
                         </td>
-                        <td className="px-2 py-2 text-right font-mono tabular-nums text-[#64748B]">
-                          {(rate / 100).toFixed(0)}
+                        <td className="px-2 py-2 text-right">
+                          <input type="number" min={(unitCost / 100).toFixed(2)} step="0.01"
+                            aria-label={`Retail rate for ${line.medicine.name}`}
+                            title={`Minimum purchase cost Rs. ${(unitCost / 100).toFixed(2)}. Applies to this bill only.`}
+                            value={(rate / 100).toFixed(2)}
+                            onChange={(e) => {
+                              const entered = Math.max(0, Math.round((Number(e.target.value) || 0) * 100));
+                              if (entered < unitCost) {
+                                setErrorMsg(`Retail price for ${line.medicine.name} cannot be below purchase cost Rs. ${(unitCost / 100).toFixed(2)}.`);
+                                return;
+                              }
+                              setErrorMsg('');
+                              setCart((prev) => prev.map((c) => c.uid === line.uid
+                                ? { ...c, unitPriceOverridePaisas: entered === getUnitPricePaisas(c.medicine, c.unit) ? undefined : entered }
+                                : c));
+                            }}
+                            className="w-20 text-right px-1 py-1 border border-[#E2E8F0] rounded font-mono text-[11px]" />
                         </td>
                         <td className="px-2 py-2 text-right">
                           <input type="number" min={0} max={maxLineDiscount / 100} step="0.01"
@@ -994,6 +1019,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 </div>
               )}
 
+              {cashDiscountPaisas > 0 && <div className="flex justify-between text-[#D97706]"><span>Cash shortfall discount</span><span className="font-mono">-{formatPkr(cashDiscountPaisas)}</span></div>}
               {totalTaxPaisas > 0 && (
                 <div className="flex justify-between text-[#64748B]">
                   <span>Tax</span>
@@ -1068,9 +1094,9 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                     />
                   </div>
                 </div>
-              ) : paymentMethod !== 'CREDIT' ? (
+              ) : (
                 <div>
-                  <label className="block text-[11px] text-[#64748B] mb-1">Amount Paid (F8 · PKR)</label>
+                  <label className="block text-[11px] text-[#64748B] mb-1">{paymentMethod === 'CREDIT' ? 'Cash Received (F8 · PKR)' : 'Amount Paid (F8 · PKR)'}</label>
                   <input
                     ref={paidRef}
                     type="number"
@@ -1083,12 +1109,13 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                         void handleCompleteSale(false);
                       }
                     }}
-                    placeholder={(grandTotalPaisas / 100).toFixed(2)}
+                    placeholder={paymentMethod === 'CREDIT' ? '0.00' : (grandTotalPaisas / 100).toFixed(2)}
                     className="w-full px-2.5 py-1.5 text-sm font-mono font-semibold border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                   />
                 </div>
-              ) : null}
+              )}
 
+              {cashDiscountBlocked && <div className="text-[11px] text-red-700">Cash shortfall discount exceeds the allowed limit. Increase cash received or reduce the discount.</div>}
               <div className="bg-[#F3F5F9] border border-[#E2E8F0] rounded p-2 space-y-1 text-xs tabular-nums">
                 <div className="flex justify-between">
                   <span className="text-[#64748B]">Change to Return:</span>

@@ -446,9 +446,11 @@ export function createApiRouter(): express.Router {
     for (let m = 5; m >= 0; m--) {
       const dt = new Date(Date.UTC(businessYear, businessMonth - 1 - m, 1));
       const ym = dt.toISOString().slice(0, 7);
-      const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE substr(sale_date, 1, 7) = ?`).get(ym) as { v: number };
-      const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE substr(purchase_date, 1, 7) = ?`).get(ym) as { v: number };
-      const eRow = db.prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as v FROM expenses WHERE substr(expense_date, 1, 7) = ?`).get(ym) as { v: number };
+      const monthStart = `${ym}-01`;
+      const monthEnd = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+      const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE sale_date >= ? AND sale_date < ?`).get(monthStart, monthEnd) as { v: number };
+      const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE purchase_date >= ? AND purchase_date < ?`).get(monthStart, monthEnd) as { v: number };
+      const eRow = db.prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as v FROM expenses WHERE expense_date >= ? AND expense_date < ?`).get(monthStart, monthEnd) as { v: number };
       monthlySeries.push({
         month: ym,
         salesPaisas: sRow.v,
@@ -1342,6 +1344,7 @@ export function createApiRouter(): express.Router {
         unit: SellingUnit;
         qty: number;
         lineDiscountPaisas?: number;
+        unitPricePaisas?: number;
       }>;
     };
 
@@ -1369,10 +1372,6 @@ export function createApiRouter(): express.Router {
     const paidInput = Number(body.paidPaisas ?? 0);
     if (!Number.isSafeInteger(paidInput) || paidInput < 0) {
       res.status(400).json({ error: 'Paid amount must be a non-negative whole-number amount in paisas.' });
-      return;
-    }
-    if (body.paymentMethod === 'CREDIT' && paidInput !== 0) {
-      res.status(400).json({ error: 'A credit-only sale cannot include a cash paid amount.' });
       return;
     }
     if (body.paymentMethod === 'SPLIT') {
@@ -1447,8 +1446,9 @@ export function createApiRouter(): express.Router {
 
           const factor = getUnitFactor(item.unit, med.box_to_strip, med.strip_to_tablet);
           const qtyBaseNeeded = Math.round(item.qty * factor);
-          const unitPricePaisas =
-            item.unit === 'BOX' ? med.box_price_paisas : item.unit === 'STRIP' ? med.strip_price_paisas : med.tablet_price_paisas;
+          const savedUnitPricePaisas = item.unit === 'BOX' ? med.box_price_paisas : item.unit === 'STRIP' ? med.strip_price_paisas : med.tablet_price_paisas;
+          const unitPricePaisas = item.unitPricePaisas === undefined ? savedUnitPricePaisas : Number(item.unitPricePaisas);
+          if (!Number.isSafeInteger(unitPricePaisas) || unitPricePaisas < 0) throw new Error(`Invalid retail price for ${med.name}.`);
 
           const rawLineTotal = item.qty * unitPricePaisas;
           const lineDiscountPaisas = Number(item.lineDiscountPaisas ?? 0);
@@ -1518,6 +1518,9 @@ export function createApiRouter(): express.Router {
             if (!Number.isSafeInteger(itemCogsPaisas)) throw new Error(`Cost calculation is too large for ${med.name}.`);
           }
 
+          if (item.unitPricePaisas !== undefined && unitPricePaisas * item.qty < itemCogsPaisas) {
+            throw new Error(`Retail price for ${med.name} cannot be below actual purchase cost of selected stock.`);
+          }
           if (settings.profitProtectionEnabled && lineTotalPaisas < itemCogsPaisas) {
             throw new Error(`Discount on ${med.name} is too high. Item total cannot be below actual purchase cost Rs. ${(itemCogsPaisas / 100).toFixed(2)}.`);
           }
@@ -1546,9 +1549,18 @@ export function createApiRouter(): express.Router {
         }
 
         const paidInputPaisas = paidInput;
-        const appliedPaidPaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.min(grandTotalPaisas, paidInputPaisas);
-        const changePaisas = body.paymentMethod === 'CREDIT' ? 0 : Math.max(0, paidInputPaisas - grandTotalPaisas);
-        const creditPaisas = Math.max(0, grandTotalPaisas - appliedPaidPaisas);
+        const requestedCashDiscountPaisas = body.paymentMethod === 'CASH' ? Math.max(0, grandTotalPaisas - paidInputPaisas) : 0;
+        const safeCashDiscountPaisas = Math.min(
+          settings.profitProtectionEnabled ? Math.max(0, subtotalPaisas - invoiceDiscountPaisas - totalCogsPaisas) : grandTotalPaisas,
+          Math.max(0, Math.round(subtotalPaisas * settings.maxDiscountPercent / 100) - invoiceDiscountPaisas)
+        );
+        if (requestedCashDiscountPaisas > safeCashDiscountPaisas) throw new Error(`Cash shortfall discount exceeds configured/profit-safe limit. Maximum additional discount is Rs. ${(safeCashDiscountPaisas / 100).toFixed(2)}.`);
+        const totalDiscountPaisas = invoiceDiscountPaisas + requestedCashDiscountPaisas;
+        const finalGrandTotalPaisas = Math.max(0, grandTotalPaisas - requestedCashDiscountPaisas);
+        const finalDiscountPercent = subtotalPaisas > 0 ? (totalDiscountPaisas / subtotalPaisas) * 100 : 0;
+        const appliedPaidPaisas = Math.min(finalGrandTotalPaisas, paidInputPaisas);
+        const changePaisas = Math.max(0, paidInputPaisas - finalGrandTotalPaisas);
+        const creditPaisas = Math.max(0, finalGrandTotalPaisas - appliedPaidPaisas);
 
         if (creditPaisas > 0) {
           if (customer.is_walk_in === 1) {
@@ -1587,10 +1599,10 @@ export function createApiRouter(): express.Router {
             customer.id,
             todayStr,
             subtotalPaisas,
-            discountPercent,
-            invoiceDiscountPaisas,
+            finalDiscountPercent,
+            totalDiscountPaisas,
             totalTaxPaisas,
-            grandTotalPaisas,
+            finalGrandTotalPaisas,
             appliedPaidPaisas,
             changePaisas,
             creditPaisas,
@@ -1661,12 +1673,12 @@ export function createApiRouter(): express.Router {
             tx.prepare(
               `INSERT INTO sale_payments (payment_ref, sale_id, customer_id, amount_paisas, payment_method, notes, user_id, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-            ).run(`PAY-${invoiceNo}`, saleId, customer.id, appliedPaidPaisas, body.paymentMethod, `POS payment for ${invoiceNo}`, req.user!.id, nowIso);
+            ).run(`PAY-${invoiceNo}`, saleId, customer.id, appliedPaidPaisas, body.paymentMethod === 'CREDIT' ? 'CASH' : body.paymentMethod, `POS payment for ${invoiceNo}`, req.user!.id, nowIso);
 
             tx.prepare(
               `INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
                VALUES (?, ?, 'SALE', 'IN', ?, ?, 'SALE', ?, ?, ?, ?)`
-            ).run(`CB-${invoiceNo}`, todayStr, appliedPaidPaisas, body.paymentMethod, invoiceNo, `POS Sale ${invoiceNo}`, req.user!.id, nowIso);
+            ).run(`CB-${invoiceNo}`, todayStr, appliedPaidPaisas, body.paymentMethod === 'CREDIT' ? 'CASH' : body.paymentMethod, invoiceNo, `POS Sale ${invoiceNo}`, req.user!.id, nowIso);
           }
         }
 
@@ -1677,7 +1689,7 @@ export function createApiRouter(): express.Router {
           ).run(`CT-${invoiceNo}`, customer.id, creditPaisas, invoiceNo, `Credit receivable on ${invoiceNo}`, req.user!.id, nowIso);
         }
 
-        writeAuditLog(tx, req.user!.id, req.user!.username, 'COMPLETE_SALE', 'sale', invoiceNo, `Grand Total Rs. ${(grandTotalPaisas / 100).toFixed(2)}`);
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'COMPLETE_SALE', 'sale', invoiceNo, `Grand Total Rs. ${(finalGrandTotalPaisas / 100).toFixed(2)}; Discount Rs. ${(totalDiscountPaisas / 100).toFixed(2)}`);
 
         return { id: saleId, invoiceNo };
       });
@@ -2523,11 +2535,23 @@ export function createApiRouter(): express.Router {
     const rows = db
       .prepare(
         `SELECT c.*,
-                COALESCE((SELECT SUM(debit_paisas - credit_paisas) FROM customer_transactions ct WHERE ct.customer_id = c.id AND ct.tx_type != 'OPENING'), 0) as tx_delta,
-                COALESCE((SELECT SUM(grand_total_paisas) FROM sales s WHERE s.customer_id = c.id), 0) as total_purchases,
-                COALESCE((SELECT SUM(credit_paisas) FROM customer_transactions ct WHERE ct.customer_id = c.id AND ct.tx_type = 'PAYMENT'), 0) +
-                COALESCE((SELECT SUM(paid_paisas) FROM sales s WHERE s.customer_id = c.id), 0) as total_payments
+                COALESCE(ct.tx_delta, 0) as tx_delta,
+                COALESCE(st.total_purchases, 0) as total_purchases,
+                COALESCE(ct.payment_credits, 0) + COALESCE(st.total_paid, 0) as total_payments
          FROM customers c
+         LEFT JOIN (
+           SELECT customer_id,
+                  SUM(CASE WHEN tx_type != 'OPENING' THEN debit_paisas - credit_paisas ELSE 0 END) as tx_delta,
+                  SUM(CASE WHEN tx_type = 'PAYMENT' THEN credit_paisas ELSE 0 END) as payment_credits
+           FROM customer_transactions
+           GROUP BY customer_id
+         ) ct ON ct.customer_id = c.id
+         LEFT JOIN (
+           SELECT customer_id, SUM(grand_total_paisas) as total_purchases,
+                  SUM(paid_paisas) as total_paid
+           FROM sales
+           GROUP BY customer_id
+         ) st ON st.customer_id = c.id
          ORDER BY c.is_walk_in DESC, c.name ASC`
       )
       .all() as Array<Record<string, unknown>>;
