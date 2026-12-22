@@ -446,9 +446,11 @@ export function createApiRouter(): express.Router {
     for (let m = 5; m >= 0; m--) {
       const dt = new Date(Date.UTC(businessYear, businessMonth - 1 - m, 1));
       const ym = dt.toISOString().slice(0, 7);
-      const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE substr(sale_date, 1, 7) = ?`).get(ym) as { v: number };
-      const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE substr(purchase_date, 1, 7) = ?`).get(ym) as { v: number };
-      const eRow = db.prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as v FROM expenses WHERE substr(expense_date, 1, 7) = ?`).get(ym) as { v: number };
+      const monthStart = `${ym}-01`;
+      const monthEnd = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+      const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE sale_date >= ? AND sale_date < ?`).get(monthStart, monthEnd) as { v: number };
+      const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE purchase_date >= ? AND purchase_date < ?`).get(monthStart, monthEnd) as { v: number };
+      const eRow = db.prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as v FROM expenses WHERE expense_date >= ? AND expense_date < ?`).get(monthStart, monthEnd) as { v: number };
       monthlySeries.push({
         month: ym,
         salesPaisas: sRow.v,
@@ -2533,11 +2535,23 @@ export function createApiRouter(): express.Router {
     const rows = db
       .prepare(
         `SELECT c.*,
-                COALESCE((SELECT SUM(debit_paisas - credit_paisas) FROM customer_transactions ct WHERE ct.customer_id = c.id AND ct.tx_type != 'OPENING'), 0) as tx_delta,
-                COALESCE((SELECT SUM(grand_total_paisas) FROM sales s WHERE s.customer_id = c.id), 0) as total_purchases,
-                COALESCE((SELECT SUM(credit_paisas) FROM customer_transactions ct WHERE ct.customer_id = c.id AND ct.tx_type = 'PAYMENT'), 0) +
-                COALESCE((SELECT SUM(paid_paisas) FROM sales s WHERE s.customer_id = c.id), 0) as total_payments
+                COALESCE(ct.tx_delta, 0) as tx_delta,
+                COALESCE(st.total_purchases, 0) as total_purchases,
+                COALESCE(ct.payment_credits, 0) + COALESCE(st.total_paid, 0) as total_payments
          FROM customers c
+         LEFT JOIN (
+           SELECT customer_id,
+                  SUM(CASE WHEN tx_type != 'OPENING' THEN debit_paisas - credit_paisas ELSE 0 END) as tx_delta,
+                  SUM(CASE WHEN tx_type = 'PAYMENT' THEN credit_paisas ELSE 0 END) as payment_credits
+           FROM customer_transactions
+           GROUP BY customer_id
+         ) ct ON ct.customer_id = c.id
+         LEFT JOIN (
+           SELECT customer_id, SUM(grand_total_paisas) as total_purchases,
+                  SUM(paid_paisas) as total_paid
+           FROM sales
+           GROUP BY customer_id
+         ) st ON st.customer_id = c.id
          ORDER BY c.is_walk_in DESC, c.name ASC`
       )
       .all() as Array<Record<string, unknown>>;
