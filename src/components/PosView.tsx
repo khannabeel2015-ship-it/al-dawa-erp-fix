@@ -515,7 +515,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
         const nextUnit = selectedMed && getEnabledUnits(selectedMed).includes(requestedUnit) ? requestedUnit : (selectedMed ? getEnabledUnits(selectedMed)[0] : 'TABLET');
         setSelectedUnit(nextUnit);
         if (selectedCartUid) {
-          setCart((prev) => prev.map((l) => (l.uid === selectedCartUid ? { ...l, unit: nextUnit } : l)));
+          setCart((prev) => prev.map((l) => (l.uid === selectedCartUid ? { ...l, unit: nextUnit, unitPriceOverridePaisas: undefined } : l)));
         }
         return;
       }
@@ -823,7 +823,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                   </tr>
                 ) : (
                   cart.map((line) => {
-                    const rate = line.unitPriceOverridePaisas ?? (line.unitPriceOverridePaisas ?? getUnitPricePaisas(line.medicine, line.unit));
+                    const rate = line.unitPriceOverridePaisas ?? getUnitPricePaisas(line.medicine, line.unit);
                     const unitCost = Math.round((line.medicine.purchasePricePaisas * getUnitFactor(line.medicine, line.unit)) / getLargestUnitFactor(line.medicine));
                     const maxLineDiscount = Math.max(0, Math.round(line.qty * (rate - unitCost)));
                     const total = Math.max(0, Math.round(line.qty * rate) - line.lineDiscountPaisas);
@@ -847,7 +847,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                             value={line.unit}
                             onChange={(e) => {
                               const nextUnit = e.target.value as SellingUnit;
-                              setCart((prev) => prev.map((c) => (c.uid === line.uid ? { ...c, unit: nextUnit } : c)));
+                              setCart((prev) => prev.map((c) => (c.uid === line.uid ? { ...c, unit: nextUnit, unitPriceOverridePaisas: undefined } : c)));
                             }}
                             className="px-1.5 py-1 text-[11px] border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                           >
@@ -1017,10 +1017,10 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 />
               </div>
 
-              {(discountPaisas + cashDiscountPaisas) > 0 && (
+              {discountPaisas > 0 && (
                 <div className="flex justify-between text-[#D97706]">
                   <span>Discount Amount</span>
-                  <span className="font-mono tabular-nums">-{formatPkr(discountPaisas + cashDiscountPaisas)}</span>
+                  <span className="font-mono tabular-nums">-{formatPkr(discountPaisas)}</span>
                 </div>
               )}
 
