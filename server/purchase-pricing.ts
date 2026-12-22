@@ -9,12 +9,17 @@ export interface PurchaseLineAmountsInput {
   extraDiscountPercent?: number;
   manualDiscountPaisas?: number;
   taxPaisas?: number;
+  gstPaisas?: number;
+  addGstPaisas?: number;
 }
 
 export interface PurchaseLineAmounts {
   grossPaisas: number;
   discountPaisas: number;
   taxPaisas: number;
+  gstPaisas: number;
+  addGstPaisas: number;
+  stockCostPaisas: number;
   lineTotalPaisas: number;
   receivedQty: number;
 }
@@ -32,9 +37,12 @@ export function calculatePurchaseLineAmounts(input: PurchaseLineAmountsInput): P
   const discountPercent = Number(input.discountPercent ?? 0);
   const extraDiscountPercent = Number(input.extraDiscountPercent ?? 0);
   const taxPaisas = Number(input.taxPaisas ?? 0);
+  const gstPaisas = Number(input.gstPaisas ?? 0);
+  const addGstPaisas = Number(input.addGstPaisas ?? 0);
   if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 ||
       !Number.isFinite(extraDiscountPercent) || extraDiscountPercent < 0 || extraDiscountPercent > 100 ||
-      !Number.isSafeInteger(taxPaisas) || taxPaisas < 0) {
+      !Number.isSafeInteger(taxPaisas) || taxPaisas < 0 || !Number.isSafeInteger(gstPaisas) || gstPaisas < 0 ||
+      !Number.isSafeInteger(addGstPaisas) || addGstPaisas < 0) {
     throw new Error('Purchase line discount or tax is invalid.');
   }
 
@@ -49,9 +57,10 @@ export function calculatePurchaseLineAmounts(input: PurchaseLineAmountsInput): P
     throw new Error('Purchase line discount cannot exceed its gross amount.');
   }
 
-  const lineTotalPaisas = grossPaisas - discountPaisas + taxPaisas;
+  const stockCostPaisas = grossPaisas - discountPaisas;
+  const lineTotalPaisas = stockCostPaisas + taxPaisas + gstPaisas + addGstPaisas;
   if (!Number.isSafeInteger(lineTotalPaisas) || lineTotalPaisas < 0) {
     throw new Error('Purchase line total is invalid.');
   }
-  return { grossPaisas, discountPaisas, taxPaisas, lineTotalPaisas, receivedQty: input.qty + bonusQty };
+  return { grossPaisas, discountPaisas, taxPaisas, gstPaisas, addGstPaisas, stockCostPaisas, lineTotalPaisas, receivedQty: input.qty + bonusQty };
 }
