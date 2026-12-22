@@ -1070,10 +1070,12 @@ export function TransactionsModules({
                               value={purchaseMedicineSearch[idx] ?? med?.name ?? ''}
                               placeholder="Type 2+ letters to search..."
                               autoComplete="off"
-                              onFocus={() => {
+                              onFocus={(e) => {
                                 setPurchaseSearchOpen(idx);
                                 setPurchaseSearchActiveIndex(0);
-                                setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                // Select the displayed medicine name so typing starts a fresh search
+                                // without clearing the selected medicine from the row.
+                                e.currentTarget.select();
                               }}
                               onChange={(e) => {
                                 setPurchaseMedicineSearch((current) => ({ ...current, [idx]: e.target.value }));
@@ -1099,7 +1101,21 @@ export function TransactionsModules({
                                   e.preventDefault();
                                   const selected = matches[purchaseSearchActiveIndex] || matches[0];
                                   const defaults = createPurchaseEntryItem(selected, getEnabledUnits(selected).slice(-1)[0]);
-                                  updatePurchaseItem(idx, { ...defaults, medicineId: String(selected.id), batchNumber: it.batchNumber, expiryDate: it.expiryDate, qty: it.qty });
+                                  const sameMedicine = it.medicineId === String(selected.id);
+                                  updatePurchaseItem(idx, {
+                                    ...defaults,
+                                    medicineId: String(selected.id),
+                                    batchNumber: it.batchNumber,
+                                    expiryDate: it.expiryDate,
+                                    qty: it.qty,
+                                    bonusQty: it.bonusQty,
+                                    gstRupees: it.gstRupees,
+                                    addGstRupees: it.addGstRupees,
+                                    pricingMode: it.pricingMode,
+                                    discountPercent: it.discountPercent,
+                                    extraDiscountPercent: it.extraDiscountPercent,
+                                    manualCostRupees: sameMedicine && it.pricingMode === 'MANUAL' ? it.manualCostRupees : defaults.manualCostRupees,
+                                  });
                                   setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
                                   setPurchaseSearchOpen(null);
                                 } else if (e.key === 'Escape') {
@@ -1120,7 +1136,21 @@ export function TransactionsModules({
                                     onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => {
                                       const defaults = createPurchaseEntryItem(match, getEnabledUnits(match).slice(-1)[0]);
-                                      updatePurchaseItem(idx, { ...defaults, medicineId: String(match.id), batchNumber: it.batchNumber, expiryDate: it.expiryDate, qty: it.qty });
+                                      const sameMedicine = it.medicineId === String(match.id);
+                                      updatePurchaseItem(idx, {
+                                        ...defaults,
+                                        medicineId: String(match.id),
+                                        batchNumber: it.batchNumber,
+                                        expiryDate: it.expiryDate,
+                                        qty: it.qty,
+                                        bonusQty: it.bonusQty,
+                                        gstRupees: it.gstRupees,
+                                        addGstRupees: it.addGstRupees,
+                                        pricingMode: it.pricingMode,
+                                        discountPercent: it.discountPercent,
+                                        extraDiscountPercent: it.extraDiscountPercent,
+                                        manualCostRupees: sameMedicine && it.pricingMode === 'MANUAL' ? it.manualCostRupees : defaults.manualCostRupees,
+                                      });
                                       setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
                                       setPurchaseSearchOpen(null);
                                     }}
