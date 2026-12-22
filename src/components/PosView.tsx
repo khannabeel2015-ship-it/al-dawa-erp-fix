@@ -211,7 +211,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   const cashDiscountBlocked = requestedCashDiscountPaisas > safeCashDiscountPaisas;
   const cashDiscountPaisas = Math.min(requestedCashDiscountPaisas, safeCashDiscountPaisas);
   const grandTotalPaisas = Math.max(0, baseGrandTotalPaisas - cashDiscountPaisas);
-  const changePaisas = paymentMethod === 'CREDIT' ? 0 : Math.max(0, effectivePaidPaisas - grandTotalPaisas);
+  const changePaisas = Math.max(0, effectivePaidPaisas - grandTotalPaisas);
   const remainingCreditPaisas = Math.max(0, grandTotalPaisas - effectivePaidPaisas);
 
 
