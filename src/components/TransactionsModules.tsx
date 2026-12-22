@@ -149,8 +149,12 @@ export function TransactionsModules({
 
   const searchRef = useRef<HTMLInputElement>(null);
   const purchaseFormRef = useRef<HTMLFormElement>(null);
+  const loadRequestId = useRef(0);
 
   const loadData = async () => {
+    const requestId = ++loadRequestId.current;
+    setErr('');
+    try {
     if (mode === 'purchases') {
       // Purchase entry/history does not need to download the sales ledger.
       const [pList, prList, meds, supps, bats] = await Promise.all([
@@ -160,6 +164,7 @@ export function TransactionsModules({
         apiFetch<Supplier[]>('/api/suppliers'),
         apiFetch<MedicineBatch[]>('/api/batches'),
       ]);
+      if (requestId !== loadRequestId.current) return;
       setPurchases(pList);
       setPurchaseReturns(prList);
       setMedicines(meds);
@@ -184,6 +189,7 @@ export function TransactionsModules({
       apiFetch<Sale[]>('/api/sales'),
       apiFetch<SalesReturn[]>('/api/sales-returns'),
     ]);
+    if (requestId !== loadRequestId.current) return;
     setSales(sList);
     setSalesReturns(srList);
     setPurchases([]);
@@ -195,6 +201,7 @@ export function TransactionsModules({
     const detailId = selectedSaleId || sList[0]?.id;
     if (detailId) {
       const d = await apiFetch<Sale>(`/api/sales/${detailId}`);
+      if (requestId !== loadRequestId.current) return;
       setSaleDetail(d);
       if (!retSaleId) {
         setRetSaleId(String(detailId));
@@ -203,10 +210,14 @@ export function TransactionsModules({
     } else {
       setSaleDetail(null);
     }
+    } catch (error) {
+      if (requestId === loadRequestId.current) setErr((error as Error).message || 'Could not load transaction data.');
+    }
   };
 
   useEffect(() => {
     void loadData();
+    return () => { loadRequestId.current += 1; };
   }, [mode, selectedSaleId]);
 
   useEffect(() => {
