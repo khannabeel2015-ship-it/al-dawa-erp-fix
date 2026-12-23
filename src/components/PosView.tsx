@@ -661,7 +661,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   });
 
   return (
-    <div className="flex flex-col h-[calc(100vh-104px)] min-h-[640px] gap-2.5">
+    <div className="flex flex-col h-[calc(100vh-104px)] min-h-0 gap-2">
       {errorMsg && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-medium px-3.5 py-2 rounded shrink-0">
           {errorMsg}
@@ -669,17 +669,17 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       )}
 
       {/* Unified billing table with compact checkout panel */}
-      <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(300px,340px)] gap-3">
         {/* CENTER AREA: Active Shopping Cart */}
-        <div className="col-span-12 lg:col-span-9 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0">
-          <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] flex items-center justify-between shrink-0">
+        <div className="min-w-0 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0 overflow-hidden">
+          <div className="px-3 py-2 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div>
               <h3 className="text-sm font-semibold text-[#172B4D]">Sale Bill Items</h3>
               <p className="text-[11px] text-[#64748B]">
                 {cart.length} line items · {cart.reduce((a, l) => a + l.qty * getUnitFactor(l.medicine, l.unit), 0)} tablets
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
               <button
                 type="button"
                 onClick={handleHoldSale}
@@ -717,8 +717,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto">
-            <table className="w-full text-xs">
+          <div className="flex-1 min-h-0 overflow-auto overscroll-contain">
+            <table className="w-full min-w-[650px] text-xs">
               <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0] sticky top-0">
                 <tr>
                   <th className="text-left font-semibold px-3 py-2">Medicine / Batch Info</th>
@@ -864,8 +864,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
         </div>
 
         {/* RIGHT AREA: Customer, Billing Summary, Payment & Complete Actions */}
-        <div className="col-span-12 lg:col-span-3 bg-white border border-[#E2E8F0] rounded-lg p-3 flex flex-col justify-between min-h-0 overflow-y-auto">
-          <div className="space-y-3">
+        <div className="min-w-0 bg-white border border-[#E2E8F0] rounded-lg p-2.5 flex flex-col justify-between min-h-0 overflow-y-auto overscroll-contain">
+          <div className="space-y-2.5 min-h-0">
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-semibold text-[#172B4D] flex items-center gap-1">
@@ -887,13 +887,13 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 value={custQuery}
                 onChange={(e) => setCustQuery(e.target.value)}
                 placeholder="Filter customer name/phone..."
-                className="w-full px-2.5 py-1 text-[11px] border border-[#E2E8F0] rounded mb-1.5"
+                className="w-full px-2 py-1 text-[10px] border border-[#E2E8F0] rounded mb-1"
               />
               <select
                 ref={custSearchRef}
                 value={customerId}
                 onChange={(e) => setCustomerId(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
+                className="w-full px-2 py-1 text-[11px] border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
               >
                 {filteredCustomers.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -903,7 +903,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
               </select>
 
               {selectedCustomer && (
-                <div className="mt-1.5 px-2.5 py-1.5 bg-[#F3F5F9] border border-[#E2E8F0] rounded flex items-center justify-between text-[11px]">
+                <div className="mt-1 px-2 py-1 bg-[#F3F5F9] border border-[#E2E8F0] rounded flex items-center justify-between text-[10px]">
                   <span className="text-[#64748B]">Old Balance / Udhar:</span>
                   <span
                     className={`font-mono font-bold tabular-nums ${
@@ -917,7 +917,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             </div>
 
             {/* Totals & Discount */}
-            <div className="pt-2 border-t border-[#E2E8F0] space-y-1.5 text-xs">
+            <div className="pt-2 border-t border-[#E2E8F0] space-y-1.5 text-[11px]">
               <div className="flex justify-between">
                 <span className="text-[#64748B]">Subtotal</span>
                 <span className="font-mono tabular-nums font-medium">{formatPkr(subtotalPaisas)}</span>
@@ -956,9 +956,9 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                 </div>
               )}
 
-              <div className="flex justify-between items-baseline pt-2 border-t border-[#E2E8F0]">
+              <div className="flex justify-between items-baseline pt-1.5 border-t border-[#E2E8F0]">
                 <span className="text-sm font-bold text-[#172B4D]">Grand Total</span>
-                <span className="text-xl font-bold font-mono tabular-nums text-[#172B4D]">
+                <span className="text-lg font-bold font-mono tabular-nums text-[#172B4D]">
                   {formatPkr(grandTotalPaisas)}
                 </span>
               </div>
@@ -982,7 +982,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                     key={m}
                     type="button"
                     onClick={() => setPaymentMethod(m)}
-                    className={`py-1 text-[10px] font-semibold rounded border cursor-pointer ${
+                    className={`py-0.5 text-[9px] font-semibold rounded border cursor-pointer ${
                       paymentMethod === m
                         ? 'bg-[#172B4D] text-white border-[#172B4D]'
                         : 'bg-[#F3F5F9] text-[#64748B] border-[#E2E8F0] hover:text-[#172B4D]'
@@ -1001,7 +1001,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                       type="number"
                       value={splitCash}
                       onChange={(e) => setSplitCash(e.target.value)}
-                      className="w-full px-1.5 py-1 font-mono border border-[#E2E8F0] rounded"
+                      className="w-full px-1.5 py-0.5 text-[11px] font-mono border border-[#E2E8F0] rounded"
                     />
                   </div>
                   <div>
@@ -1010,7 +1010,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                       type="number"
                       value={splitCard}
                       onChange={(e) => setSplitCard(e.target.value)}
-                      className="w-full px-1.5 py-1 font-mono border border-[#E2E8F0] rounded"
+                      className="w-full px-1.5 py-0.5 text-[11px] font-mono border border-[#E2E8F0] rounded"
                     />
                   </div>
                   <div>
@@ -1019,7 +1019,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                       type="number"
                       value={splitBank}
                       onChange={(e) => setSplitBank(e.target.value)}
-                      className="w-full px-1.5 py-1 font-mono border border-[#E2E8F0] rounded"
+                      className="w-full px-1.5 py-0.5 text-[11px] font-mono border border-[#E2E8F0] rounded"
                     />
                   </div>
                 </div>
@@ -1039,13 +1039,13 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                       }
                     }}
                     placeholder={paymentMethod === 'CREDIT' ? '0.00' : (grandTotalPaisas / 100).toFixed(2)}
-                    className="w-full px-2.5 py-1.5 text-sm font-mono font-semibold border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
+                    className="w-full px-2 py-1 text-xs font-mono font-semibold border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
                   />
                 </div>
               )}
 
               {cashDiscountBlocked && <div className="text-[11px] text-red-700">Cash shortfall discount exceeds the allowed limit. Increase cash received or reduce the discount.</div>}
-              <div className="bg-[#F3F5F9] border border-[#E2E8F0] rounded p-2 space-y-1 text-xs tabular-nums">
+              <div className="bg-[#F3F5F9] border border-[#E2E8F0] rounded p-1.5 space-y-0.5 text-[11px] tabular-nums">
                 <div className="flex justify-between">
                   <span className="text-[#64748B]">Change to Return:</span>
                   <span className="font-mono font-bold text-[#16A34A]">{formatPkr(changePaisas)}</span>
@@ -1060,12 +1060,12 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             </div>
           </div>
 
-          <div className="pt-3 mt-3 border-t border-[#E2E8F0] space-y-2">
+          <div className="pt-2 mt-2 border-t border-[#E2E8F0] space-y-2 shrink-0">
             <button
               type="button"
               disabled={cart.length === 0 || submitting}
               onClick={() => void handleCompleteSale(false)}
-              className="w-full py-2.5 px-3 text-xs font-semibold text-white bg-[#172B4D] hover:bg-[#1E365F] disabled:opacity-45 rounded transition-colors cursor-pointer"
+              className="w-full py-2 px-3 text-[11px] font-semibold text-white bg-[#172B4D] hover:bg-[#1E365F] disabled:opacity-45 rounded transition-colors cursor-pointer"
             >
               {submitting ? 'Processing...' : 'Complete Sale (F5)'}
             </button>
@@ -1073,7 +1073,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
               type="button"
               disabled={cart.length === 0 || submitting}
               onClick={() => void handleCompleteSale(true)}
-              className="w-full py-2.5 px-3 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] disabled:opacity-45 rounded transition-colors cursor-pointer"
+              className="w-full py-2 px-3 text-[11px] font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] disabled:opacity-45 rounded transition-colors cursor-pointer"
             >
               Complete Sale &amp; Print (F6)
             </button>
@@ -1082,7 +1082,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       </div>
 
       {/* Persistent POS keyboard shortcut footer */}
-      <div className="shrink-0 bg-[#172B4D] text-white rounded-lg px-3 py-2 flex items-center justify-between gap-3 no-print">
+      <div className="shrink-0 bg-[#172B4D] text-white rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print">
         <div className="text-[10px] font-semibold tracking-wide text-slate-300 shrink-0">KEYBOARD SHORTCUTS</div>
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-[10px]">
           <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F2</kbd> New sale</span>
