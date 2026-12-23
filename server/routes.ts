@@ -1699,8 +1699,16 @@ export function createApiRouter(): express.Router {
       if (settings.autoBackupAfterSale) {
         try {
           createDatabaseBackup('AUTO_SALE', req.user!.username, settings.backupDirectory);
-        } catch {
-          // Do not fail sale response if backup directory on external drive is unmounted
+        } catch (backupError) {
+          // A removable drive may be absent. Keep the completed sale intact,
+          // but make the missed backup visible in logs and the audit trail.
+          const message = backupError instanceof Error ? backupError.message : String(backupError);
+          console.error(`Automatic post-sale backup FAILED for invoice ${createdSale.invoiceNo}: ${message}`);
+          try {
+            writeAuditLog(getDb(), req.user!.id, req.user!.username, 'BACKUP_FAILED', 'backup', createdSale.invoiceNo, message);
+          } catch (auditError) {
+            console.error('Could not record the failed backup in the audit log:', auditError);
+          }
         }
       }
 

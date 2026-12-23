@@ -528,64 +528,80 @@ export function createDatabaseBackup(
   customDir?: string
 ): { backupName: string; filePath: string; sizeBytes: number; integrityStatus: string } {
   const db = getDb();
-  let targetDir = BACKUP_DIR;
-  if (customDir && customDir.trim()) {
-    try {
-      fs.mkdirSync(customDir.trim(), { recursive: true });
-      targetDir = customDir.trim();
-    } catch {
-      targetDir = BACKUP_DIR;
-    }
+  // An explicitly configured directory is authoritative. Never silently fall
+  // back to the PC when the user expects a removable USB backup.
+  const targetDir = customDir && customDir.trim()
+    ? path.resolve(customDir.trim())
+    : BACKUP_DIR;
+  fs.mkdirSync(targetDir, { recursive: true });
+  if (!fs.statSync(targetDir).isDirectory()) {
+    throw new Error(`Backup destination is not a directory: ${targetDir}`);
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupName = `al_dawa_${triggerType.toLowerCase()}_${stamp}.db`;
-  const filePath = path.join(targetDir, backupName);
-
-  let integrityStatus = 'OK';
-
-  if (db instanceof SqlJsDbAdapter) {
-    const bytes = db.exportBytes();
-    fs.writeFileSync(filePath, bytes);
-    if (cachedSqlJs) {
-      const checkDb = new SqlJsDbAdapter(cachedSqlJs, null, new Uint8Array(bytes));
-      try {
-        // Automatic post-sale/daily snapshots use SQLite's bounded quick check
-        // to avoid a full database scan on the POS response path. Manual backups
-        // retain the exhaustive integrity check for operator-requested verification.
-        const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
-        const checkRows = checkDb.prepare(pragma).all() as Array<Record<string, unknown>>;
-        const checkResult = checkRows[0] ? Object.values(checkRows[0])[0] : undefined;
-        integrityStatus = checkResult === 'ok' ? 'VERIFIED' : String(checkResult || 'UNKNOWN');
-      } finally {
-        checkDb.close();
-      }
-    }
-  } else {
-    const nodeSqlite = tryLoadNodeSqlite();
-    const escaped = filePath.replace(/'/g, "''");
-    db.exec(`VACUUM INTO '${escaped}';`);
-    if (nodeSqlite) {
-      const checkDb = new nodeSqlite.DatabaseSync(filePath);
-      try {
-        const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
-        const checkRows = checkDb.prepare(pragma).all() as Array<Record<string, unknown>>;
-        const checkResult = checkRows[0] ? Object.values(checkRows[0])[0] : undefined;
-        integrityStatus = checkResult === 'ok' ? 'VERIFIED' : String(checkResult || 'UNKNOWN');
-      } finally {
-        checkDb.close();
-      }
-    }
+  const baseName = `al_dawa_${triggerType.toLowerCase()}_${stamp}`;
+  let backupName = `${baseName}.db`;
+  let filePath = path.join(targetDir, backupName);
+  let suffix = 1;
+  while (fs.existsSync(filePath) || fs.existsSync(`${filePath}.tmp`)) {
+    backupName = `${baseName}-${suffix++}.db`;
+    filePath = path.join(targetDir, backupName);
   }
+  const tempPath = `${filePath}.tmp`;
 
-  const stats = fs.statSync(filePath);
+  let integrityStatus = 'UNKNOWN';
+  try {
+    if (db instanceof SqlJsDbAdapter) {
+      const bytes = db.exportBytes();
+      fs.writeFileSync(tempPath, bytes, { flag: 'wx' });
+      if (cachedSqlJs) {
+        const checkDb = new SqlJsDbAdapter(cachedSqlJs, null, new Uint8Array(bytes));
+        try {
+          const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
+          const checkRows = checkDb.prepare(pragma).all() as Array<Record<string, unknown>>;
+          const checkResult = checkRows[0] ? Object.values(checkRows[0])[0] : undefined;
+          if (checkResult !== 'ok') throw new Error(`Backup integrity verification failed: ${String(checkResult || 'UNKNOWN')}`);
+          integrityStatus = 'VERIFIED';
+        } finally {
+          checkDb.close();
+        }
+      } else {
+        throw new Error('SQLite verification engine is unavailable; backup was not accepted.');
+      }
+    } else {
+      const nodeSqlite = tryLoadNodeSqlite();
+      if (!nodeSqlite) throw new Error('SQLite verification engine is unavailable; backup was not accepted.');
+      const escaped = tempPath.replace(/'/g, "''");
+      db.exec(`VACUUM INTO '${escaped}';`);
+      const checkDb = new nodeSqlite.DatabaseSync(tempPath);
+      try {
+        const pragma = triggerType === 'MANUAL' ? 'PRAGMA integrity_check;' : 'PRAGMA quick_check(1);';
+        const checkRows = checkDb.prepare(pragma).all() as Array<Record<string, unknown>>;
+        const checkResult = checkRows[0] ? Object.values(checkRows[0])[0] : undefined;
+        if (checkResult !== 'ok') throw new Error(`Backup integrity verification failed: ${String(checkResult || 'UNKNOWN')}`);
+        integrityStatus = 'VERIFIED';
+      } finally {
+        checkDb.close();
+      }
+    }
 
-  db.prepare(
-    `INSERT INTO backup_history (backup_name, file_path, size_bytes, integrity_status, trigger_type, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(backupName, filePath, stats.size, integrityStatus, triggerType, createdBy, new Date().toISOString());
+    const tempStats = fs.statSync(tempPath);
+    if (!tempStats.isFile() || tempStats.size <= 0) throw new Error('Backup file is empty or invalid.');
+    // Publish only a complete, verified snapshot. A failed write leaves no
+    // misleading .db file that could later be mistaken for a usable backup.
+    fs.renameSync(tempPath, filePath);
+    const stats = fs.statSync(filePath);
 
-  return { backupName, filePath, sizeBytes: stats.size, integrityStatus };
+    db.prepare(
+      `INSERT INTO backup_history (backup_name, file_path, size_bytes, integrity_status, trigger_type, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(backupName, filePath, stats.size, integrityStatus, triggerType, createdBy, new Date().toISOString());
+
+    return { backupName, filePath, sizeBytes: stats.size, integrityStatus };
+  } catch (error) {
+    try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* preserve the original backup error */ }
+    throw error;
+  }
 }
 
 export function createDailyBackupIfNeeded(): { created: boolean; backupName?: string } {

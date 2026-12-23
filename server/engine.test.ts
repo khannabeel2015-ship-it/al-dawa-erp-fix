@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import initSqlJs from 'sql.js';
-import { createDailyBackupIfNeeded, recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
+import { createDailyBackupIfNeeded, createDatabaseBackup, recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
 import {
   DB_PATH,
   clearBusinessDataPreservingMedicineCatalogue,
@@ -372,6 +372,26 @@ test('Legacy medicine migration makes liquids and creams single-unit and preserv
   }
 });
 
+
+test('Configured backup destination failure is reported instead of silently falling back', async () => {
+  process.env.ALDAWA_SQLITE_DRIVER = 'sqljs';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-backup-destination-'));
+  const notADirectory = path.join(dir, 'usb-drive-unavailable');
+  fs.writeFileSync(notADirectory, 'this is a file, not a directory');
+  try {
+    await initDb();
+    assert.throws(
+      () => createDatabaseBackup('MANUAL', 'test-user', notADirectory),
+      /EEXIST|not a directory|file already exists/i,
+      'An unavailable configured USB destination must fail visibly'
+    );
+    assert.equal(fs.readdirSync(dir).length, 1, 'No fallback backup or partial backup should be created beside the invalid destination');
+  } finally {
+    resetDbInstanceForTesting();
+    delete process.env.ALDAWA_SQLITE_DRIVER;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('Automatic daily backup is created once per Pakistan business day', async () => {
   process.env.ALDAWA_SQLITE_DRIVER = 'sqljs';
