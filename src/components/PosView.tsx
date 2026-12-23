@@ -669,17 +669,17 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       )}
 
       {/* Unified billing table with compact checkout panel */}
-      <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(300px,340px)] gap-3">
         {/* CENTER AREA: Active Shopping Cart */}
-        <div className="col-span-12 lg:col-span-9 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0">
-          <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] flex items-center justify-between shrink-0">
+        <div className="min-w-0 bg-white border border-[#E2E8F0] rounded-lg flex flex-col min-h-0 overflow-hidden">
+          <div className="px-3 py-2 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div>
               <h3 className="text-sm font-semibold text-[#172B4D]">Sale Bill Items</h3>
               <p className="text-[11px] text-[#64748B]">
                 {cart.length} line items · {cart.reduce((a, l) => a + l.qty * getUnitFactor(l.medicine, l.unit), 0)} tablets
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
               <button
                 type="button"
                 onClick={handleHoldSale}
@@ -717,8 +717,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto">
-            <table className="w-full text-xs">
+          <div className="flex-1 min-h-0 overflow-auto overscroll-contain">
+            <table className="w-full min-w-[650px] text-xs">
               <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0] sticky top-0">
                 <tr>
                   <th className="text-left font-semibold px-3 py-2">Medicine / Batch Info</th>
@@ -864,8 +864,8 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
         </div>
 
         {/* RIGHT AREA: Customer, Billing Summary, Payment & Complete Actions */}
-        <div className="col-span-12 lg:col-span-3 bg-white border border-[#E2E8F0] rounded-lg p-2 flex flex-col justify-between min-h-0 overflow-hidden">
-          <div className="space-y-2 min-h-0">
+        <div className="min-w-0 bg-white border border-[#E2E8F0] rounded-lg p-2.5 flex flex-col justify-between min-h-0 overflow-y-auto overscroll-contain">
+          <div className="space-y-2.5 min-h-0">
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] font-semibold text-[#172B4D] flex items-center gap-1">
@@ -917,7 +917,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             </div>
 
             {/* Totals & Discount */}
-            <div className="pt-1.5 border-t border-[#E2E8F0] space-y-1 text-[11px]">
+            <div className="pt-2 border-t border-[#E2E8F0] space-y-1.5 text-[11px]">
               <div className="flex justify-between">
                 <span className="text-[#64748B]">Subtotal</span>
                 <span className="font-mono tabular-nums font-medium">{formatPkr(subtotalPaisas)}</span>
@@ -971,7 +971,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             </div>
 
             {/* Payment Method & Tender */}
-            <div className="pt-1.5 border-t border-[#E2E8F0] space-y-1.5">
+            <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
               <div className="text-[11px] font-semibold text-[#172B4D] flex items-center gap-1">
                 <CreditCard className="w-3.5 h-3.5 text-[#3978D5]" />
                 Payment Method
@@ -1060,7 +1060,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
             </div>
           </div>
 
-          <div className="pt-2 mt-2 border-t border-[#E2E8F0] space-y-1.5 shrink-0">
+          <div className="pt-2 mt-2 border-t border-[#E2E8F0] space-y-2 shrink-0">
             <button
               type="button"
               disabled={cart.length === 0 || submitting}
@@ -1082,7 +1082,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       </div>
 
       {/* Persistent POS keyboard shortcut footer */}
-      <div className="shrink-0 bg-[#172B4D] text-white rounded-lg px-3 py-2 flex items-center justify-between gap-3 no-print">
+      <div className="shrink-0 bg-[#172B4D] text-white rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print">
         <div className="text-[10px] font-semibold tracking-wide text-slate-300 shrink-0">KEYBOARD SHORTCUTS</div>
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-[10px]">
           <span><kbd className="font-mono bg-white/15 px-1.5 py-0.5 rounded">F2</kbd> New sale</span>
