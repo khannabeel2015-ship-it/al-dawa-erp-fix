@@ -1717,7 +1717,10 @@ export function createApiRouter(): express.Router {
         return { id: saleId, invoiceNo };
       });
 
-      // Auto-backup policy after completed sale
+      // Auto-backup policy after completed sale. Keep the sale committed even
+      // if a removable backup destination is unavailable, but return a warning
+      // so the cashier is not left believing the USB snapshot succeeded.
+      let backupWarning: string | undefined;
       if (settings.autoBackupAfterSale) {
         try {
           createDatabaseBackup('AUTO_SALE', req.user!.username, settings.backupDirectory);
@@ -1725,6 +1728,7 @@ export function createApiRouter(): express.Router {
           // A removable drive may be absent. Keep the completed sale intact,
           // but make the missed backup visible in logs and the audit trail.
           const message = backupError instanceof Error ? backupError.message : String(backupError);
+          backupWarning = message;
           console.error(`Automatic post-sale backup FAILED for invoice ${createdSale.invoiceNo}: ${message}`);
           try {
             writeAuditLog(getDb(), req.user!.id, req.user!.username, 'BACKUP_FAILED', 'backup', createdSale.invoiceNo, message);
@@ -1735,7 +1739,7 @@ export function createApiRouter(): express.Router {
       }
 
       const fullSale = fetchSaleWithItems(createdSale.id);
-      res.status(201).json(fullSale);
+      res.status(201).json(fullSale ? { ...fullSale, backupWarning } : fullSale);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
