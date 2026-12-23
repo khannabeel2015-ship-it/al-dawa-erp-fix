@@ -3,6 +3,7 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } from './crypto.ts';
 import {
+  clearBusinessDataPreservingMedicineCatalogue,
   createDatabaseBackup,
   getDb,
   restoreDatabaseFromFile,
@@ -3302,24 +3303,28 @@ export function createApiRouter(): express.Router {
   });
 
   router.post('/admin/reset-test-data', (req: AuthedRequest, res: Response) => {
-    if (req.user!.roleName !== 'Administrator') { res.status(403).json({ error: 'Only an Administrator can reset test data.' }); return; }
-    const db = getDb();
+    if (req.user!.roleName !== 'Administrator') { res.status(403).json({ error: 'Only an Administrator can reset business data.' }); return; }
     try {
+      // A verified full snapshot is written before the destructive transaction.
       const backup = createDatabaseBackup('MANUAL', req.user!.username);
       runInTransaction((tx) => {
-        const preserved = new Set(['users', 'roles', 'application_settings', 'backup_history', 'audit_logs', 'schema_migrations']);
-        const tables = tx.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid DESC").all() as Array<{ name: string }>;
-        for (const table of tables) {
-          if (!preserved.has(table.name)) tx.exec(`DELETE FROM "${table.name.replace(/"/g, '""')}"`);
-        }
-        const now = new Date().toISOString();
-        tx.prepare(`INSERT INTO customers
-          (name, phone, address, opening_balance_paisas, credit_limit_paisas, notes, is_walk_in, created_at)
-          VALUES ('Walk-in Customer', '', '', 0, 0, '', 1, ?)`).run(now);
+        clearBusinessDataPreservingMedicineCatalogue(tx);
         tx.prepare('DELETE FROM audit_logs').run();
-        writeAuditLog(tx, req.user!.id, req.user!.username, 'RESET_TEST_DATA', 'database', 'all', 'Business/test data cleared after verified pre-reset backup; users and settings preserved');
+        writeAuditLog(
+          tx,
+          req.user!.id,
+          req.user!.username,
+          'RESET_BUSINESS_DATA',
+          'database',
+          'operational-data',
+          'Operational records cleared after pre-reset backup; medicine catalogue, catalogue lookups, supplier records, users, roles, and settings preserved.'
+        );
       });
-      res.json({ ok: true, backupName: backup.backupName, message: 'Test data cleared. User accounts, roles, pharmacy settings, and the safety backup were preserved.' });
+      res.json({
+        ok: true,
+        backupName: backup.backupName,
+        message: 'Business data cleared. Medicine catalogue, catalogue lookups, supplier records, users, roles, and pharmacy settings were preserved.'
+      });
     } catch (err) {
       res.status(500).json({ error: 'Reset failed. No data should be considered cleared: ' + (err as Error).message });
     }

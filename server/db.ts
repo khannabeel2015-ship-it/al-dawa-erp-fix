@@ -478,6 +478,46 @@ export function runInTransaction<T>(fn: (db: DbLike) => T): T {
   }
 }
 
+/**
+ * Clear operational/business records while preserving the medicine catalogue and
+ * its lookup records exactly. Supplier master records are retained because
+ * medicines may reference them; their opening payable is reset with ledgers.
+ * The caller must run this inside runInTransaction.
+ */
+export function clearBusinessDataPreservingMedicineCatalogue(db: DbLike): void {
+  const preservedTables = new Set([
+    'medicines',
+    'medicine_categories',
+    'manufacturers',
+    'suppliers',
+    'users',
+    'roles',
+    'application_settings',
+    'backup_history',
+    'schema_migrations',
+    'audit_logs',
+  ]);
+  const tables = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid DESC"
+  ).all() as Array<{ name: string }>;
+
+  for (const table of tables) {
+    if (!preservedTables.has(table.name)) {
+      // Table names come from sqlite_master, not user input.
+      db.exec(`DELETE FROM "${table.name.replace(/"/g, '""')}"`);
+    }
+  }
+
+  // Keep supplier identities/contact details for medicine catalogue references,
+  // but clear any opening payable as part of the business-balance reset.
+  db.exec('UPDATE suppliers SET opening_payable_paisas = 0');
+
+  const now = new Date().toISOString();
+  db.prepare(`INSERT INTO customers
+    (name, phone, address, opening_balance_paisas, credit_limit_paisas, notes, is_walk_in, created_at)
+    VALUES ('Walk-in Customer', '', '', 0, 0, '', 1, ?)`).run(now);
+}
+
 export function getDefaultBackupDir(): string {
   return BACKUP_DIR;
 }
