@@ -190,10 +190,34 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
 
   useEffect(() => {
     const now = Date.now();
-    const cacheIsFresh = mode === 'medicines'
-      ? Boolean(medicineCatalogueCache && now - medicineCatalogueCache.loadedAt < MEDICINE_CATALOGUE_CACHE_TTL_MS)
-      : Boolean(stockManagementCache && now - stockManagementCache.loadedAt < STOCK_MANAGEMENT_CACHE_TTL_MS);
-    if (!cacheIsFresh) void loadData();
+    if (mode === 'medicines') {
+      const cached = medicineCatalogueCache;
+      const cacheIsFresh = Boolean(cached && now - cached.loadedAt < MEDICINE_CATALOGUE_CACHE_TTL_MS);
+      if (cacheIsFresh && cached) {
+        setMedicines(cached.medicines);
+        setCategories(cached.categories);
+        setManufacturers(cached.manufacturers);
+        setSuppliers(cached.suppliers);
+        setBatches([]);
+        setMovements([]);
+      } else {
+        void loadData();
+      }
+    } else {
+      const cached = stockManagementCache;
+      const cacheIsFresh = Boolean(cached && now - cached.loadedAt < STOCK_MANAGEMENT_CACHE_TTL_MS);
+      if (cacheIsFresh && cached) {
+        setMedicines(cached.medicines);
+        setBatches(cached.batches);
+        setMovements(cached.movements);
+        setCategories([]);
+        setManufacturers([]);
+        setSuppliers([]);
+        if (!adjBatchId && cached.batches.length > 0) setAdjBatchId(String(cached.batches[0].id));
+      } else {
+        void loadData();
+      }
+    }
     return () => { loadRequestId.current += 1; loadController.current?.abort(); };
   }, [mode]);
 
