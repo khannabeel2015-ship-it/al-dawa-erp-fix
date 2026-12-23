@@ -475,7 +475,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                   <div>
                     <div className="text-[#64748B]">Discounts &amp; Returns</div>
                     <div className="font-mono font-bold text-[#D97706] mt-1">
-                      -{formatPkr(report.salesSummary.discounts + report.returnsSummary.returns_total)}
+                      -{formatPkr(report.salesSummary.discounts + report.returnsSummary.returns_net_sales)}
                     </div>
                   </div>
                   <div>
