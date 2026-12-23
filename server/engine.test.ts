@@ -543,8 +543,10 @@ test('Business reset preserves the medicine catalogue exactly and clears operati
       const row = db.prepare(`SELECT COUNT(*) AS c FROM "${table}"`).get() as { c: number };
       assert.equal(Number(row.c), 0, `Expected ${table} to be cleared`);
     }
-    const walkIn = db.prepare('SELECT name, opening_balance_paisas FROM customers WHERE is_walk_in = 1').get() as { name: string; opening_balance_paisas: number };
-    assert.deepEqual(walkIn, { name: 'Walk-in Customer', opening_balance_paisas: 0 });
+    const walkIn = db.prepare('SELECT name, opening_balance_paisas FROM customers WHERE is_walk_in = 1').get() as { name: string; opening_balance_paisas: number } | undefined;
+    assert.ok(walkIn, 'Reset must recreate the Walk-in Customer');
+    // Native SQLite returns null-prototype row objects; compare their values, not prototypes.
+    assert.deepEqual({ ...walkIn }, { name: 'Walk-in Customer', opening_balance_paisas: 0 });
     assert.equal(Number((db.prepare('SELECT COUNT(*) AS c FROM customers').get() as { c: number }).c), 1);
   } finally {
     resetDbInstanceForTesting();
