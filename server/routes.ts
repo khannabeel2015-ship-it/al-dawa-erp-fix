@@ -1,4 +1,6 @@
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } from './crypto.ts';
@@ -3410,6 +3412,45 @@ export function createApiRouter(): express.Router {
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Restore an exported SQLite backup selected from a USB drive or another PC.
+  // The current database is snapshotted by restoreDatabaseFromFile before replacement.
+  router.post('/backups/restore-upload', requirePerm('backup'), (req: AuthedRequest, res: Response) => {
+    const { fileName, fileBase64 } = req.body as { fileName?: string; fileBase64?: string };
+    const safeName = String(fileName || 'backup.db').slice(0, 180);
+    const encoded = String(fileBase64 || '');
+    const maxBytes = 25 * 1024 * 1024;
+    if (!/\.(db|sqlite|sqlite3)$/i.test(safeName)) {
+      res.status(400).json({ error: 'Choose an SQLite backup file (.db, .sqlite or .sqlite3).' });
+      return;
+    }
+    if (!encoded || encoded.length > Math.ceil(maxBytes / 3) * 4 + 8 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+      res.status(400).json({ error: 'The backup file is empty, invalid or larger than 25 MB.' });
+      return;
+    }
+
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.length === 0 || bytes.length > maxBytes) {
+      res.status(400).json({ error: 'The backup file must be between 1 byte and 25 MB.' });
+      return;
+    }
+    if (bytes.subarray(0, 16).toString('binary') !== 'SQLite format 3\0') {
+      res.status(400).json({ error: 'The selected file is not a valid SQLite database backup.' });
+      return;
+    }
+
+    const tempPath = path.join(os.tmpdir(), `al-dawa-restore-${process.pid}-${Date.now()}.db`);
+    try {
+      fs.writeFileSync(tempPath, bytes, { flag: 'wx' });
+      restoreDatabaseFromFile(tempPath, req.user!.username);
+      writeAuditLog(getDb(), req.user!.id, req.user!.username, 'RESTORE_DATABASE_FILE', 'backup', safeName, 'Restored SQLite backup selected from external file');
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    } finally {
+      try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* preserve restore result */ }
     }
   });
 
