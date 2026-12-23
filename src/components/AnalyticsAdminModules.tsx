@@ -31,7 +31,7 @@ interface ReportPayload {
   salesByMed: Array<{ name: string; generic_name: string; qty_base: number; revenue_paisas: number; cogs_paisas: number }>;
   salesByCashier: Array<{ cashier_name: string; invoice_count: number; total_paisas: number }>;
   salesSummary: { gross_sales: number; discounts: number; taxes: number; net_billed: number; cogs: number };
-  returnsSummary: { returns_total: number; reversed_cogs: number };
+  returnsSummary: { returns_net_sales: number; reversed_cogs: number };
   expensesByCategory: Array<{ category: string; total_paisas: number; count: number }>;
   categorySales: Array<{ category: string; revenue_paisas: number }>;
   paymentMethodBreakdown: Array<{ payment_method: string; count: number; total_paisas: number }>;
@@ -351,7 +351,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   };
 
   const totalExpensesPaisas = report?.expensesByCategory.reduce((a, e) => a + e.total_paisas, 0) || 0;
-  const netSalesPaisas = (report?.salesSummary.net_billed || 0) - (report?.returnsSummary.returns_total || 0);
+  const netSalesPaisas = (report?.salesSummary.gross_sales || 0) - (report?.salesSummary.discounts || 0) - (report?.returnsSummary.returns_net_sales || 0);
   const netCogsPaisas = (report?.salesSummary.cogs || 0) - (report?.returnsSummary.reversed_cogs || 0);
   const grossProfitPaisas = netSalesPaisas - netCogsPaisas;
   const netProfitPaisas = grossProfitPaisas - totalExpensesPaisas;
