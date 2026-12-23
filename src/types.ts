@@ -174,6 +174,7 @@ export interface Sale {
   userId: number;
   cashierName: string;
   createdAt: string;
+  backupWarning?: string;
   items?: SaleItem[];
 }
 
