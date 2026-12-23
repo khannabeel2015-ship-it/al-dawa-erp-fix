@@ -22,11 +22,20 @@ type MedicineCatalogueCache = {
   loadedAt: number;
 };
 
-// Keep the catalogue in memory when navigating away and back. A short TTL
-// avoids repeatedly downloading the full catalogue while allowing stock and
-// medicine changes from other screens to appear soon.
+type StockManagementCache = {
+  medicines: Medicine[];
+  batches: MedicineBatch[];
+  movements: StockMovement[];
+  loadedAt: number;
+};
+
+// Keep large inventory lists in memory when navigating between screens.
+// The stock cache has a shorter TTL because sales and purchases can change
+// quantities outside Stock Management.
 let medicineCatalogueCache: MedicineCatalogueCache | null = null;
+let stockManagementCache: StockManagementCache | null = null;
 const MEDICINE_CATALOGUE_CACHE_TTL_MS = 60_000;
+const STOCK_MANAGEMENT_CACHE_TTL_MS = 10_000;
 
 interface InventoryModulesProps {
   mode: 'medicines' | 'stock';
@@ -38,9 +47,9 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const [stockTab, setStockTab] = useState<StockSubTab>('STOCK');
   const [expiryWindow, setExpiryWindow] = useState<'ALL' | 'EXPIRED' | '30' | '60' | '90'>('ALL');
 
-  const [medicines, setMedicines] = useState<Medicine[]>(() => mode === 'medicines' ? medicineCatalogueCache?.medicines ?? [] : []);
-  const [batches, setBatches] = useState<MedicineBatch[]>([]);
-  const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [medicines, setMedicines] = useState<Medicine[]>(() => mode === 'medicines' ? medicineCatalogueCache?.medicines ?? [] : stockManagementCache?.medicines ?? []);
+  const [batches, setBatches] = useState<MedicineBatch[]>(() => mode === 'stock' ? stockManagementCache?.batches ?? [] : []);
+  const [movements, setMovements] = useState<StockMovement[]>(() => mode === 'stock' ? stockManagementCache?.movements ?? [] : []);
   const [categories, setCategories] = useState<MedicineCategory[]>(() => mode === 'medicines' ? medicineCatalogueCache?.categories ?? [] : []);
   const [manufacturers, setManufacturers] = useState<Manufacturer[]>(() => mode === 'medicines' ? medicineCatalogueCache?.manufacturers ?? [] : []);
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => mode === 'medicines' ? medicineCatalogueCache?.suppliers ?? [] : []);
@@ -161,6 +170,12 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
       apiFetch<StockMovement[]>('/api/stock-movements', { signal: controller.signal }),
     ]);
     if (requestId !== loadRequestId.current) return;
+    stockManagementCache = {
+      medicines: meds,
+      batches: bat,
+      movements: mov,
+      loadedAt: Date.now(),
+    };
     setMedicines(meds);
     setBatches(bat);
     setMovements(mov);
@@ -174,10 +189,35 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   };
 
   useEffect(() => {
-    const cacheIsFresh = mode === 'medicines'
-      && medicineCatalogueCache
-      && Date.now() - medicineCatalogueCache.loadedAt < MEDICINE_CATALOGUE_CACHE_TTL_MS;
-    if (!cacheIsFresh) void loadData();
+    const now = Date.now();
+    if (mode === 'medicines') {
+      const cached = medicineCatalogueCache;
+      const cacheIsFresh = Boolean(cached && now - cached.loadedAt < MEDICINE_CATALOGUE_CACHE_TTL_MS);
+      if (cacheIsFresh && cached) {
+        setMedicines(cached.medicines);
+        setCategories(cached.categories);
+        setManufacturers(cached.manufacturers);
+        setSuppliers(cached.suppliers);
+        setBatches([]);
+        setMovements([]);
+      } else {
+        void loadData();
+      }
+    } else {
+      const cached = stockManagementCache;
+      const cacheIsFresh = Boolean(cached && now - cached.loadedAt < STOCK_MANAGEMENT_CACHE_TTL_MS);
+      if (cacheIsFresh && cached) {
+        setMedicines(cached.medicines);
+        setBatches(cached.batches);
+        setMovements(cached.movements);
+        setCategories([]);
+        setManufacturers([]);
+        setSuppliers([]);
+        if (!adjBatchId && cached.batches.length > 0) setAdjBatchId(String(cached.batches[0].id));
+      } else {
+        void loadData();
+      }
+    }
     return () => { loadRequestId.current += 1; loadController.current?.abort(); };
   }, [mode]);
 
