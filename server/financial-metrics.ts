@@ -20,10 +20,6 @@ export function calculateProfitSummary(input: ProfitCalculationInput): ProfitCal
 
   const netSalesPaisas = input.salesSubtotalPaisas - input.salesDiscountPaisas - input.returnedNetSalesPaisas;
   const netCogsPaisas = input.salesCogsPaisas - input.reversedCogsPaisas;
-  if (netSalesPaisas < 0 || netCogsPaisas < 0) {
-    throw new Error('Profit calculation contains returns or discounts greater than the original sales.');
-  }
-
   return {
     netSalesPaisas,
     netCogsPaisas,
