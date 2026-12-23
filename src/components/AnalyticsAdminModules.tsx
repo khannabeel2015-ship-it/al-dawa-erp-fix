@@ -928,7 +928,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
             <div>
               <h2 className="text-sm font-bold text-[#172B4D]">Backup &amp; Restore</h2>
               <p className="text-xs text-[#64748B]">
-                Verified SQLite snapshots · Folder: <span className="font-mono">{settings.backupDirectory}</span>
+                Verified SQLite snapshots · Keeps the latest 30 days · Folder: <span className="font-mono">{settings.backupDirectory}</span>
               </p>
             </div>
             <div className="flex items-center gap-2">
