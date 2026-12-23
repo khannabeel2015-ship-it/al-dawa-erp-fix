@@ -662,23 +662,6 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
   return (
     <div className="flex flex-col h-[calc(100vh-104px)] min-h-[640px] gap-2.5">
-      {/* POS status and bill controls */}
-      <div className="bg-white border border-[#E2E8F0] rounded-lg px-3 py-2 flex items-center justify-between gap-2 shrink-0">
-        <div className="min-w-0">
-          <div className="text-xs font-bold text-[#172B4D]">New Sale · Medicine Billing</div>
-          <div className="text-[10px] text-[#64748B]">Search directly in the next table row. Suggestions stay attached to that row.</div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {statusNotice && <span className="text-xs font-medium text-[#16A34A] mr-1">{statusNotice}</span>}
-          <button type="button" onClick={() => setShowHeldDrawer((v) => !v)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] rounded bg-[#F3F5F9] hover:bg-slate-200/70 text-[#172B4D] cursor-pointer">
-            <PlayCircle className="w-3.5 h-3.5 text-[#3978D5]" /> Held ({heldSales.length})
-          </button>
-          {lastSale && <button type="button" onClick={() => setReceiptSale(lastSale)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] rounded bg-white hover:bg-[#F3F5F9] text-[#172B4D] cursor-pointer">
-            <Printer className="w-3.5 h-3.5 text-[#64748B]" /> Print Last
-          </button>}
-        </div>
-      </div>
-
       {errorMsg && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-medium px-3.5 py-2 rounded shrink-0">
           {errorMsg}
@@ -708,11 +691,29 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
               </button>
               <button
                 type="button"
+                onClick={() => setShowHeldDrawer((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-[#E2E8F0] rounded text-[#172B4D] hover:bg-[#F3F5F9] cursor-pointer"
+              >
+                <PlayCircle className="w-3.5 h-3.5 text-[#3978D5]" />
+                Held ({heldSales.length})
+              </button>
+              <button
+                type="button"
                 onClick={handleResetSale}
                 className="px-2.5 py-1 text-xs font-medium border border-[#E2E8F0] rounded text-[#64748B] hover:text-[#DC2626] hover:bg-red-50 cursor-pointer"
               >
                 New Sale (F2)
               </button>
+              {lastSale && (
+                <button
+                  type="button"
+                  onClick={() => setReceiptSale(lastSale)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-[#E2E8F0] rounded text-[#172B4D] hover:bg-[#F3F5F9] cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-[#64748B]" />
+                  Print Last
+                </button>
+              )}
             </div>
           </div>
 
