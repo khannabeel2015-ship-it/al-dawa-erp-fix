@@ -45,6 +45,7 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
   const [activeIndex, setActiveIndex] = useState(0);
   const [qty, setQty] = useState('1');
   const [loading, setLoading] = useState(false);
+  const activeSuggestionRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const q = query.trim();
@@ -70,6 +71,10 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
     }, 140);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, picked]);
+
+  useEffect(() => {
+    activeSuggestionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, results]);
 
   const choose = (medicine: Medicine) => {
     setPicked(medicine);
@@ -187,7 +192,9 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
                 {results.map((medicine, index) => (
                   <button
                     key={medicine.id}
+                    ref={index === activeIndex ? activeSuggestionRef : undefined}
                     type="button"
+                    aria-selected={index === activeIndex}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => choose(medicine)}
                     className={`w-full px-3 py-1.5 min-h-[38px] flex items-center justify-between gap-3 text-left border-t border-[#EEF2F7] ${index === activeIndex ? 'bg-[#EAF2FF]' : 'hover:bg-[#F8FAFC]'}`}
