@@ -1084,7 +1084,11 @@ export function TransactionsModules({
                               }}
                               onBlur={() => {
                                 setPurchaseSearchOpen((current) => current === idx ? null : current);
-                                setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                setPurchaseMedicineSearch((current) => {
+                                    const next = { ...current };
+                                    delete next[idx];
+                                    return next;
+                                  });
                               }}
                               onKeyDown={(e) => {
                                 const q = (purchaseMedicineSearch[idx] || '').trim().toLowerCase();
@@ -1116,11 +1120,19 @@ export function TransactionsModules({
                                     extraDiscountPercent: it.extraDiscountPercent,
                                     manualCostRupees: sameMedicine && it.pricingMode === 'MANUAL' ? it.manualCostRupees : defaults.manualCostRupees,
                                   });
-                                  setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                  setPurchaseMedicineSearch((current) => {
+                                    const next = { ...current };
+                                    delete next[idx];
+                                    return next;
+                                  });
                                   setPurchaseSearchOpen(null);
                                 } else if (e.key === 'Escape') {
                                   setPurchaseSearchOpen(null);
-                                  setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                  setPurchaseMedicineSearch((current) => {
+                                    const next = { ...current };
+                                    delete next[idx];
+                                    return next;
+                                  });
                                 }
                               }}
                               className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
@@ -1151,7 +1163,11 @@ export function TransactionsModules({
                                         extraDiscountPercent: it.extraDiscountPercent,
                                         manualCostRupees: sameMedicine && it.pricingMode === 'MANUAL' ? it.manualCostRupees : defaults.manualCostRupees,
                                       });
-                                      setPurchaseMedicineSearch((current) => ({ ...current, [idx]: '' }));
+                                      setPurchaseMedicineSearch((current) => {
+                                    const next = { ...current };
+                                    delete next[idx];
+                                    return next;
+                                  });
                                       setPurchaseSearchOpen(null);
                                     }}
                                     className={`w-full text-left px-3 py-2 border-b border-[#F1F5F9] last:border-0 hover:bg-[#EFF6FF] ${matchIndex === purchaseSearchActiveIndex ? 'bg-[#EFF6FF]' : 'bg-white'}`}
