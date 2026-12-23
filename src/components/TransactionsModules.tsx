@@ -979,16 +979,16 @@ export function TransactionsModules({
           <form
             ref={purchaseFormRef}
             onSubmit={handleCreatePurchase}
-            className="bg-white border border-[#E2E8F0] rounded-xl shadow-2xl w-full max-w-6xl max-h-[94vh] flex flex-col"
+            className="bg-white border border-[#E2E8F0] rounded-xl shadow-2xl w-full max-w-7xl max-h-[96vh] min-h-0 flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-3 border-b border-[#E2E8F0] flex items-center justify-between bg-white rounded-t-xl">
+            <div className="px-5 py-3 border-b border-[#E2E8F0] flex items-center justify-between gap-3 bg-white rounded-t-xl shrink-0">
               <div><h3 className="text-sm font-bold text-[#172B4D]">New Purchase</h3><p className="text-[10px] text-[#64748B] mt-0.5">Quick medicine search · automatic retail discount · editable invoice lines</p></div>
               <button type="button" onClick={() => setShowNewPurchase(false)} className="text-xs text-[#64748B] cursor-pointer">
                 Close (Esc)
               </button>
             </div>
-            <div className="px-5 py-4 overflow-y-auto space-y-4 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="px-4 md:px-5 py-3 overflow-y-auto overscroll-contain min-h-0 flex-1 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3">
                 <div>
                   <label className="block font-semibold mb-1">Supplier</label>
                   <select
@@ -1033,10 +1033,10 @@ export function TransactionsModules({
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
                   <div>
-                    <span className="font-semibold text-[#172B4D]">Medicine Batch Items</span>
+                    <span className="font-semibold text-[#172B4D]">Medicine Batch Items <span className="text-[10px] font-normal text-[#64748B]">({purItems.length} lines)</span></span>
                     <p className="text-[10px] text-[#64748B]">Retail price loads from Add Medicines for the selected unit. The default 14.5% discount is applied first; extra discount is applied afterwards. Bonus quantity adds stock without increasing the supplier bill.</p>
                   </div>
                   <button
@@ -1061,9 +1061,9 @@ export function TransactionsModules({
                     return (Number(it.tpRupees || 0) * (1 - first / 100) * (1 - extra / 100)).toFixed(2);
                   })();
                   return (
-                    <div key={idx} className="bg-[#F3F5F9] p-3 rounded border border-[#E2E8F0] space-y-2">
-                      <div className="grid grid-cols-12 gap-2 items-end">
-                        <label className="col-span-4 block">
+                    <div key={idx} className="bg-white p-3 md:p-3.5 rounded-lg border border-[#D8E0EA] shadow-sm space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-6 xl:grid-cols-12 gap-2 items-end">
+                        <label className="col-span-2 sm:col-span-3 xl:col-span-4 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Medicine</span>
                           <div className="relative">
                             <input
@@ -1183,15 +1183,15 @@ export function TransactionsModules({
                             )}
                           </div>
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="col-span-1 sm:col-span-1 xl:col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Batch #</span>
                           <input value={it.batchNumber} onChange={(e) => updatePurchaseItem(idx, { batchNumber: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="col-span-1 sm:col-span-2 xl:col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Expiry</span>
                           <input type="date" value={it.expiryDate} onChange={(e) => updatePurchaseItem(idx, { expiryDate: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="col-span-1 sm:col-span-2 xl:col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Purchase unit</span>
                           <select
                             value={it.unit}
@@ -1207,37 +1207,37 @@ export function TransactionsModules({
                             {(med ? getEnabledUnits(med) : ['TABLET' as SellingUnit]).map((u) => <option key={u} value={u}>{med ? getUnitLabel(med, u) : u}</option>)}
                           </select>
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="col-span-1 sm:col-span-2 xl:col-span-2 block">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Paid qty</span>
                           <input type="number" min={1} step={1} value={it.qty} onChange={(e) => updatePurchaseItem(idx, { qty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
                       </div>
-                      <div className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-2 items-end">
-                        <label className="col-span-2 block">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 items-end">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'Retail / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
                           <input type="number" min={0} step="0.01" value={it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees} onChange={(e) => updatePurchaseItem(idx, it.pricingMode === 'AUTO' ? { tpRupees: e.target.value } : { manualCostRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Retail discount %</span>
                           <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.discountPercent} onChange={(e) => updatePurchaseItem(idx, { discountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Extra disc. %</span>
                           <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.extraDiscountPercent} onChange={(e) => updatePurchaseItem(idx, { extraDiscountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Bonus qty</span>
                           <input type="number" min={0} step={1} value={it.bonusQty} onChange={(e) => updatePurchaseItem(idx, { bonusQty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">GST (Rs.)</span>
                           <input type="number" min={0} step="0.01" value={it.gstRupees} onChange={(e) => updatePurchaseItem(idx, { gstRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">ADD.GST (Rs.)</span>
                           <input type="number" min={0} step="0.01" value={it.addGstRupees} onChange={(e) => updatePurchaseItem(idx, { addGstRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                         </label>
-                        <label className="col-span-3 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Price calculation</span>
                           <select
                             value={it.pricingMode}
@@ -1248,11 +1248,11 @@ export function TransactionsModules({
                             <option value="MANUAL">Enter manually</option>
                           </select>
                         </label>
-                        <div className="col-span-1 flex justify-end">
+                        <div className="flex items-end justify-end">
                           <button type="button" title="Remove item" disabled={purItems.length <= 1} onClick={() => setPurItems((current) => current.filter((_, i) => i !== idx))} className="px-2 py-1.5 text-red-600 border border-red-200 rounded disabled:opacity-30">×</button>
                         </div>
                       </div>
-                      <div className="flex flex-wrap justify-between gap-2 text-[10px] text-[#475569] border-t border-[#D8E0EA] pt-2">
+                      <div className="flex flex-wrap justify-between gap-x-4 gap-y-1.5 text-[10px] text-[#475569] border-t border-[#D8E0EA] pt-2">
                         <span>Discount: <strong>{formatPkr(totals.discountPaisas)}</strong></span>
                         <span>GST: <strong>{formatPkr(totals.gstPaisas)}</strong></span>
                         <span>ADD.GST: <strong>{formatPkr(totals.addGstPaisas)}</strong></span>
@@ -1265,7 +1265,7 @@ export function TransactionsModules({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[#E2E8F0]">
+              <div className="flex flex-wrap items-end justify-between gap-3 pt-3 border-t border-[#E2E8F0] bg-[#F8FAFC] rounded-lg p-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <label className="font-semibold">Section 236H (PKR):</label>
@@ -1298,7 +1298,7 @@ export function TransactionsModules({
                 )}
               </div>
             </div>
-            <div className="px-5 py-3 border-t border-[#E2E8F0] flex justify-between items-center gap-2 bg-white rounded-b-xl">
+            <div className="px-4 md:px-5 py-3 border-t border-[#E2E8F0] flex flex-wrap justify-between items-center gap-2 bg-white rounded-b-xl shrink-0">
               <span className="text-[10px] text-[#64748B]">Enter selects a medicine · Ctrl+S saves purchase</span>
               <div className="flex gap-2">
               <button
