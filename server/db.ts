@@ -604,6 +604,41 @@ export function createDatabaseBackup(
   }
 }
 
+/**
+ * Keep only the most recent 30 days of Al-Dawa generated backup files.
+ * Only files with our exact generated naming convention are eligible; unrelated
+ * files in a user-selected folder are never touched. If a removable drive is
+ * unavailable, skip pruning and let the backup attempt report its own failure.
+ */
+export function pruneOldDatabaseBackups(directory: string, nowMs = Date.now()): { deleted: number } {
+  const targetDir = path.resolve(directory);
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(targetDir, { withFileTypes: true });
+  } catch (error) {
+    console.warn(`Backup retention skipped; destination is unavailable: ${targetDir}`, error);
+    return { deleted: 0 };
+  }
+
+  const cutoff = nowMs - 30 * 24 * 60 * 60 * 1000;
+  let deleted = 0;
+  const db = getDb();
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^al_dawa_(auto_sale|auto_daily|manual)_.*\.db$/i.test(entry.name)) continue;
+    const filePath = path.join(targetDir, entry.name);
+    try {
+      const stats = fs.statSync(filePath);
+      if (stats.mtimeMs >= cutoff) continue;
+      fs.unlinkSync(filePath);
+      db.prepare('DELETE FROM backup_history WHERE file_path = ?').run(filePath);
+      deleted += 1;
+    } catch (error) {
+      console.warn(`Could not prune expired backup ${filePath}:`, error);
+    }
+  }
+  return { deleted };
+}
+
 export function createDailyBackupIfNeeded(): { created: boolean; backupName?: string } {
   const db = getDb();
   const rows = db.prepare(
@@ -611,12 +646,18 @@ export function createDailyBackupIfNeeded(): { created: boolean; backupName?: st
   ).all() as Array<{ key: string; value: string }>;
   const settings = new Map(rows.map((row) => [row.key, row.value]));
 
+  const backupDirectory = settings.get('backupDirectory') || BACKUP_DIR;
+  // Run retention on each daily check, even if today's daily snapshot already
+  // exists or daily snapshots are disabled. A disconnected USB is never
+  // replaced with the internal directory when explicitly configured.
+  pruneOldDatabaseBackups(backupDirectory);
+
   if (settings.get('autoBackupDaily') === 'false') return { created: false };
 
   const businessDate = getBusinessDate();
   if (settings.get('lastDailyBackupBusinessDate') === businessDate) return { created: false };
 
-  const backup = createDatabaseBackup('AUTO_DAILY', 'system', settings.get('backupDirectory') || undefined);
+  const backup = createDatabaseBackup('AUTO_DAILY', 'system', backupDirectory);
   db.prepare(
     `INSERT INTO application_settings (key, value) VALUES ('lastDailyBackupBusinessDate', ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
