@@ -15,6 +15,7 @@ import {
 import type { AppSettings, PaymentMethod, PermissionKey, SellingUnit } from '../src/types.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
 import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
+import { calculateProfitSummary } from './financial-metrics.ts';
 
 interface AuthedUser {
   id: number;
@@ -314,7 +315,7 @@ export function createApiRouter(): express.Router {
 
     const salesAgg = db
       .prepare(
-        `SELECT COALESCE(SUM(grand_total_paisas), 0) as total_sales,
+        `SELECT COALESCE(SUM(subtotal_paisas - discount_paisas), 0) as total_sales,
                 COALESCE(SUM(total_cogs_paisas), 0) as total_cogs
          FROM sales WHERE sale_date BETWEEN ? AND ?`
       )
@@ -322,7 +323,7 @@ export function createApiRouter(): express.Router {
 
     const returnsAgg = db
       .prepare(
-        `SELECT COALESCE(SUM(sr.total_paisas), 0) as total_returns,
+        `SELECT COALESCE(SUM(sri.line_total_paisas), 0) as total_returns,
                 COALESCE(SUM(sri.cogs_reversed_paisas), 0) as reversed_cogs
          FROM sales_returns sr
          LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
@@ -432,14 +433,27 @@ export function createApiRouter(): express.Router {
       const d = shiftBusinessDate(todayStr, -i);
       const dayRow = db
         .prepare(
-          `SELECT COALESCE(SUM(grand_total_paisas), 0) as s, COALESCE(SUM(total_cogs_paisas), 0) as c
+          `SELECT COALESCE(SUM(subtotal_paisas - discount_paisas), 0) as s, COALESCE(SUM(total_cogs_paisas), 0) as c
            FROM sales WHERE sale_date = ?`
         )
         .get(d) as { s: number; c: number };
+      const dayReturns = db.prepare(
+        `SELECT COALESCE(SUM(sri.line_total_paisas), 0) as r,
+                COALESCE(SUM(sri.cogs_reversed_paisas), 0) as rc
+         FROM sales_returns sr LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
+         WHERE sr.return_date = ?`
+      ).get(d) as { r: number; rc: number };
+      const dayProfit = calculateProfitSummary({
+        salesSubtotalPaisas: dayRow.s,
+        salesDiscountPaisas: 0,
+        returnedNetSalesPaisas: dayReturns.r,
+        salesCogsPaisas: dayRow.c,
+        reversedCogsPaisas: dayReturns.rc,
+      });
       salesSeries.push({
         label: d.slice(5),
-        salesPaisas: dayRow.s,
-        profitPaisas: dayRow.s - dayRow.c,
+        salesPaisas: dayProfit.netSalesPaisas,
+        profitPaisas: dayProfit.grossProfitPaisas,
       });
     }
 
@@ -451,7 +465,7 @@ export function createApiRouter(): express.Router {
       const ym = dt.toISOString().slice(0, 7);
       const monthStart = `${ym}-01`;
       const monthEnd = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
-      const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE sale_date >= ? AND sale_date < ?`).get(monthStart, monthEnd) as { v: number };
+      const sRow = db.prepare(`SELECT COALESCE(SUM(subtotal_paisas - discount_paisas), 0) as v FROM sales WHERE sale_date >= ? AND sale_date < ?`).get(monthStart, monthEnd) as { v: number };
       const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE purchase_date >= ? AND purchase_date < ?`).get(monthStart, monthEnd) as { v: number };
       const eRow = db.prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as v FROM expenses WHERE expense_date >= ? AND expense_date < ?`).get(monthStart, monthEnd) as { v: number };
       monthlySeries.push({
@@ -462,9 +476,15 @@ export function createApiRouter(): express.Router {
       });
     }
 
-    const netSales = salesAgg.total_sales - returnsAgg.total_returns;
-    const netCogs = salesAgg.total_cogs - returnsAgg.reversed_cogs;
-    const grossProfitPaisas = netSales - netCogs;
+    const profitSummary = calculateProfitSummary({
+      salesSubtotalPaisas: salesAgg.total_sales,
+      salesDiscountPaisas: 0,
+      returnedNetSalesPaisas: returnsAgg.total_returns,
+      salesCogsPaisas: salesAgg.total_cogs,
+      reversedCogsPaisas: returnsAgg.reversed_cogs,
+    });
+    const netSales = profitSummary.netSalesPaisas;
+    const grossProfitPaisas = profitSummary.grossProfitPaisas;
     const netProfitPaisas = grossProfitPaisas - expensesAgg.total_expenses;
 
     res.json({
@@ -3085,7 +3105,7 @@ export function createApiRouter(): express.Router {
 
     const returnsSummary = db
       .prepare(
-        `SELECT COALESCE(SUM(sr.total_paisas), 0) as returns_total,
+        `SELECT COALESCE(SUM(sri.line_total_paisas), 0) as returns_net_sales,
                 COALESCE(SUM(sri.cogs_reversed_paisas), 0) as reversed_cogs
          FROM sales_returns sr
          LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
@@ -3147,7 +3167,10 @@ export function createApiRouter(): express.Router {
       salesByMed,
       salesByCashier,
       salesSummary,
-      returnsSummary,
+      returnsSummary: {
+        returns_net_sales: Number(returnsSummary.returns_net_sales || 0),
+        reversed_cogs: Number(returnsSummary.reversed_cogs || 0),
+      },
       expensesByCategory,
       categorySales,
       paymentMethodBreakdown,
