@@ -287,7 +287,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
       });
       setMsg(`Database restored from ${pendingRestore.name}. A pre-restore safety snapshot was created first.`);
       setPendingRestore(null);
-      await loadModeData();
+      window.setTimeout(() => window.location.reload(), 700);
     } catch (e2) {
       setErr((e2 as Error).message);
       setPendingRestore(null);
@@ -328,7 +328,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
       });
       setMsg(`Database restored from ${pendingFileRestore.name}. A pre-restore safety snapshot was created first.`);
       setPendingFileRestore(null);
-      await loadModeData();
+      window.setTimeout(() => window.location.reload(), 700);
     } catch (e2) {
       setErr((e2 as Error).message);
       setPendingFileRestore(null);
