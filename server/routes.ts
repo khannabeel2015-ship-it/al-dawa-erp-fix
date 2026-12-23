@@ -3445,8 +3445,7 @@ export function createApiRouter(): express.Router {
     try {
       fs.writeFileSync(tempPath, bytes, { flag: 'wx' });
       restoreDatabaseFromFile(tempPath, req.user!.username);
-      writeAuditLog(getDb(), req.user!.id, req.user!.username, 'RESTORE_DATABASE_FILE', 'backup', safeName, 'Restored SQLite backup selected from external file');
-      res.json({ ok: true });
+      res.json({ ok: true, restoredFileName: safeName });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     } finally {
