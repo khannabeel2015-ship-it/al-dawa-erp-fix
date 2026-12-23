@@ -208,12 +208,14 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   };
 
   const handleResetTestData = async () => {
-    const confirmed = window.confirm('This will permanently clear all medicines, stock, purchases, sales, returns, customers, suppliers, expenses, cashbook entries and daily sessions. Users, roles and pharmacy settings will remain. A full backup is created first. Continue?');
+    const confirmed = window.confirm(
+      'RESET BUSINESS DATA? A full verified backup will be created first. This permanently clears purchase and sales history, returns, stock batches and quantities, stock movements, customer accounts/balances, supplier balances, expenses, cashbook, held bills, and daily opening/closing sessions. Your entire Medicines Catalogue will remain unchanged, including medicine names, barcodes, prices, units, categories and manufacturers. Supplier contact records, users, roles and pharmacy settings will also remain. Continue?'
+    );
     if (!confirmed) return;
     try {
       setErr('');
       const result = await apiFetch<{ backupName: string; message: string }>('/api/admin/reset-test-data', { method: 'POST', body: JSON.stringify({}) });
-      setMsg(`Clean database ready. Safety backup: ${result.backupName}`);
+      setMsg(`Business data cleared. Medicines catalogue preserved. Safety backup: ${result.backupName}`);
       await loadModeData();
     } catch (e) { setErr((e as Error).message); }
   };
