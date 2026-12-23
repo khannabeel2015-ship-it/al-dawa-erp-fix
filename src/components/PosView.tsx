@@ -252,6 +252,15 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
   const posDataRequest = useRef(0);
 
+  // Keep the keyboard-selected cart row visible inside the independently
+  // scrollable medicine table. Arrow navigation previously changed selection
+  // without moving the table viewport.
+  useEffect(() => {
+    if (!selectedCartUid) return;
+    const row = document.querySelector<HTMLElement>(`[data-pos-cart-row="${selectedCartUid}"]`);
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [selectedCartUid]);
+
   const loadPosData = async () => {
     const requestId = ++posDataRequest.current;
     try {
@@ -747,6 +756,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
                     return (
                       <tr
                         key={line.uid}
+                        data-pos-cart-row={line.uid}
                         tabIndex={0}
                         onFocus={() => setSelectedCartUid(line.uid)}
                         onClick={() => setSelectedCartUid(line.uid)}
