@@ -661,7 +661,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                       {showDisabledUsers ? 'Hide Disabled' : 'Show Disabled'}
                     </button>
                     <button type="button" onClick={() => void handleResetTestData()} className="px-3 py-2 text-[11px] font-semibold text-white bg-[#B91C1C] rounded cursor-pointer whitespace-nowrap">
-                      Clear Test Data
+                      Reset Business Data
                     </button>
                   </div>
                 </div>
