@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import initSqlJs from 'sql.js';
-import { createDailyBackupIfNeeded, createDatabaseBackup, recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
+import { createDailyBackupIfNeeded, createDatabaseBackup, pruneOldDatabaseBackups, recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
 import {
   DB_PATH,
   clearBusinessDataPreservingMedicineCatalogue,
@@ -390,6 +390,34 @@ test('Configured backup destination failure is reported instead of silently fall
     resetDbInstanceForTesting();
     delete process.env.ALDAWA_SQLITE_DRIVER;
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Daily retention removes only Al-Dawa backups older than 30 days', async () => {
+  process.env.ALDAWA_SQLITE_DRIVER = 'sqljs';
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldawa-backup-retention-'));
+  try {
+    await initDb();
+    const now = Date.now();
+    const oldTime = new Date(now - 31 * 24 * 60 * 60 * 1000);
+    const recentTime = new Date(now - 29 * 24 * 60 * 60 * 1000);
+    const expired = path.join(backupDir, 'al_dawa_auto_daily_old.db');
+    const recent = path.join(backupDir, 'al_dawa_auto_sale_recent.db');
+    const unrelated = path.join(backupDir, 'my_other_backup.db');
+    for (const file of [expired, recent, unrelated]) fs.writeFileSync(file, 'test');
+    fs.utimesSync(expired, oldTime, oldTime);
+    fs.utimesSync(recent, recentTime, recentTime);
+    fs.utimesSync(unrelated, oldTime, oldTime);
+
+    const result = pruneOldDatabaseBackups(backupDir, now);
+    assert.equal(result.deleted, 1);
+    assert.equal(fs.existsSync(expired), false);
+    assert.equal(fs.existsSync(recent), true);
+    assert.equal(fs.existsSync(unrelated), true);
+  } finally {
+    resetDbInstanceForTesting();
+    delete process.env.ALDAWA_SQLITE_DRIVER;
+    fs.rmSync(backupDir, { recursive: true, force: true });
   }
 });
 
