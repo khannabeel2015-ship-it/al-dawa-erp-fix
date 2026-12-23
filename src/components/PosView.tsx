@@ -45,6 +45,7 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
   const [activeIndex, setActiveIndex] = useState(0);
   const [qty, setQty] = useState('1');
   const [loading, setLoading] = useState(false);
+  const activeSuggestionRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     const q = query.trim();
@@ -70,6 +71,10 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
     }, 140);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, picked]);
+
+  useEffect(() => {
+    activeSuggestionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, results]);
 
   const choose = (medicine: Medicine) => {
     setPicked(medicine);
@@ -187,7 +192,9 @@ function PosMedicineEntryRow({ inputRef, selectedUnit, onUnitChange, onSelected,
                 {results.map((medicine, index) => (
                   <button
                     key={medicine.id}
+                    ref={index === activeIndex ? activeSuggestionRef : undefined}
                     type="button"
+                    aria-selected={index === activeIndex}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => choose(medicine)}
                     className={`w-full px-3 py-1.5 min-h-[38px] flex items-center justify-between gap-3 text-left border-t border-[#EEF2F7] ${index === activeIndex ? 'bg-[#EAF2FF]' : 'hover:bg-[#F8FAFC]'}`}
@@ -234,6 +241,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
 
   const [errorMsg, setErrorMsg] = useState('');
   const [statusNotice, setStatusNotice] = useState('');
+  const [backupWarningMsg, setBackupWarningMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const [lastSale, setLastSale] = useState<Sale | null>(null);
@@ -395,6 +403,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     setSplitBank('0');
     setSaleNotes('');
     setErrorMsg('');
+    setBackupWarningMsg('');
     const walkIn = customers.find((c) => c.isWalkIn);
     if (walkIn) setCustomerId(walkIn.id);
     setTimeout(() => {
@@ -407,6 +416,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
     if (cart.length === 0 || submittingRef.current) return;
     setErrorMsg('');
     setStatusNotice('');
+    setBackupWarningMsg('');
 
     if (paymentMethod === 'CASH' && cashDiscountBlocked) {
       setErrorMsg(`Cash shortfall discount exceeds the configured/profit-safe limit. Maximum additional discount: ${formatPkr(safeCashDiscountPaisas)}.`);
@@ -452,6 +462,7 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
       }
       setStatusNotice(`Saved ${completed.invoiceNo} · Total ${formatPkr(completed.grandTotalPaisas)}`);
       handleResetSale();
+      if (completed.backupWarning) setBackupWarningMsg(`Sale ${completed.invoiceNo} was saved, but its USB backup failed. Reconnect the USB and create a backup from Backup & Restore. ${completed.backupWarning}`);
       await loadPosData();
       onSaleCompleted();
     } catch (err) {
@@ -672,8 +683,18 @@ export function PosView({ settings, onSaleCompleted }: PosViewProps) {
   return (
     <div className="flex flex-col h-[calc(100vh-104px)] min-h-0 gap-2">
       {errorMsg && (
-        <div className="bg-red-50 border border-red-200 text-red-700 text-xs font-medium px-3.5 py-2 rounded shrink-0">
+        <div role="alert" className="bg-red-50 border border-red-200 text-red-700 text-xs font-medium px-3.5 py-2 rounded shrink-0">
           {errorMsg}
+        </div>
+      )}
+      {statusNotice && (
+        <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium px-3.5 py-2 rounded shrink-0">
+          {statusNotice}
+        </div>
+      )}
+      {backupWarningMsg && (
+        <div role="alert" className="bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium px-3.5 py-2 rounded shrink-0">
+          <strong>Backup warning:</strong> {backupWarningMsg}
         </div>
       )}
 

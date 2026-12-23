@@ -20,6 +20,7 @@ import {
 import { seedIfEmpty } from './seed.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
 import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
+import { calculateProfitSummary } from './financial-metrics.ts';
 
 function verifyCleanFirstRun(): void {
   const db = getDb();
@@ -55,6 +56,27 @@ function verifyRollback(): void {
   const after = Number((db.prepare('SELECT COUNT(*) as c FROM audit_logs').get() as { c: number }).c);
   assert.equal(after, before);
 }
+
+test('Profit summary excludes sales tax and accounts for discounted returns', () => {
+  const result = calculateProfitSummary({
+    // Sales subtotal is already tax-exclusive; invoice/cash discounts are deducted separately.
+    salesSubtotalPaisas: 16000,
+    salesDiscountPaisas: 1000,
+    returnedNetSalesPaisas: 2000,
+    salesCogsPaisas: 9000,
+    reversedCogsPaisas: 1000,
+  });
+  assert.equal(result.netSalesPaisas, 13000);
+  assert.equal(result.netCogsPaisas, 8000);
+  assert.equal(result.grossProfitPaisas, 5000);
+  assert.throws(() => calculateProfitSummary({
+    salesSubtotalPaisas: Number.MAX_SAFE_INTEGER + 1,
+    salesDiscountPaisas: 0,
+    returnedNetSalesPaisas: 0,
+    salesCogsPaisas: 0,
+    reversedCogsPaisas: 0,
+  }), /non-negative whole-number paisas/);
+});
 
 test('Purchase TP discounts, extra discounts, manual rates, and free bonus units calculate correctly', () => {
   const automatic = calculatePurchaseLineAmounts({

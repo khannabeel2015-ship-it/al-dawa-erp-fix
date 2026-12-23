@@ -1,4 +1,6 @@
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } from './crypto.ts';
@@ -13,6 +15,7 @@ import {
 import type { AppSettings, PaymentMethod, PermissionKey, SellingUnit } from '../src/types.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
 import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
+import { calculateProfitSummary } from './financial-metrics.ts';
 
 interface AuthedUser {
   id: number;
@@ -312,7 +315,7 @@ export function createApiRouter(): express.Router {
 
     const salesAgg = db
       .prepare(
-        `SELECT COALESCE(SUM(grand_total_paisas), 0) as total_sales,
+        `SELECT COALESCE(SUM(subtotal_paisas - discount_paisas), 0) as total_sales,
                 COALESCE(SUM(total_cogs_paisas), 0) as total_cogs
          FROM sales WHERE sale_date BETWEEN ? AND ?`
       )
@@ -320,7 +323,7 @@ export function createApiRouter(): express.Router {
 
     const returnsAgg = db
       .prepare(
-        `SELECT COALESCE(SUM(sr.total_paisas), 0) as total_returns,
+        `SELECT COALESCE(SUM(sri.line_total_paisas), 0) as total_returns,
                 COALESCE(SUM(sri.cogs_reversed_paisas), 0) as reversed_cogs
          FROM sales_returns sr
          LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
@@ -430,14 +433,27 @@ export function createApiRouter(): express.Router {
       const d = shiftBusinessDate(todayStr, -i);
       const dayRow = db
         .prepare(
-          `SELECT COALESCE(SUM(grand_total_paisas), 0) as s, COALESCE(SUM(total_cogs_paisas), 0) as c
+          `SELECT COALESCE(SUM(subtotal_paisas - discount_paisas), 0) as s, COALESCE(SUM(total_cogs_paisas), 0) as c
            FROM sales WHERE sale_date = ?`
         )
         .get(d) as { s: number; c: number };
+      const dayReturns = db.prepare(
+        `SELECT COALESCE(SUM(sri.line_total_paisas), 0) as r,
+                COALESCE(SUM(sri.cogs_reversed_paisas), 0) as rc
+         FROM sales_returns sr LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
+         WHERE sr.return_date = ?`
+      ).get(d) as { r: number; rc: number };
+      const dayProfit = calculateProfitSummary({
+        salesSubtotalPaisas: dayRow.s,
+        salesDiscountPaisas: 0,
+        returnedNetSalesPaisas: dayReturns.r,
+        salesCogsPaisas: dayRow.c,
+        reversedCogsPaisas: dayReturns.rc,
+      });
       salesSeries.push({
         label: d.slice(5),
-        salesPaisas: dayRow.s,
-        profitPaisas: dayRow.s - dayRow.c,
+        salesPaisas: dayProfit.netSalesPaisas,
+        profitPaisas: dayProfit.grossProfitPaisas,
       });
     }
 
@@ -449,7 +465,7 @@ export function createApiRouter(): express.Router {
       const ym = dt.toISOString().slice(0, 7);
       const monthStart = `${ym}-01`;
       const monthEnd = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
-      const sRow = db.prepare(`SELECT COALESCE(SUM(grand_total_paisas), 0) as v FROM sales WHERE sale_date >= ? AND sale_date < ?`).get(monthStart, monthEnd) as { v: number };
+      const sRow = db.prepare(`SELECT COALESCE(SUM(subtotal_paisas - discount_paisas), 0) as v FROM sales WHERE sale_date >= ? AND sale_date < ?`).get(monthStart, monthEnd) as { v: number };
       const pRow = db.prepare(`SELECT COALESCE(SUM(total_paisas), 0) as v FROM purchases WHERE purchase_date >= ? AND purchase_date < ?`).get(monthStart, monthEnd) as { v: number };
       const eRow = db.prepare(`SELECT COALESCE(SUM(amount_paisas), 0) as v FROM expenses WHERE expense_date >= ? AND expense_date < ?`).get(monthStart, monthEnd) as { v: number };
       monthlySeries.push({
@@ -460,9 +476,15 @@ export function createApiRouter(): express.Router {
       });
     }
 
-    const netSales = salesAgg.total_sales - returnsAgg.total_returns;
-    const netCogs = salesAgg.total_cogs - returnsAgg.reversed_cogs;
-    const grossProfitPaisas = netSales - netCogs;
+    const profitSummary = calculateProfitSummary({
+      salesSubtotalPaisas: salesAgg.total_sales,
+      salesDiscountPaisas: 0,
+      returnedNetSalesPaisas: returnsAgg.total_returns,
+      salesCogsPaisas: salesAgg.total_cogs,
+      reversedCogsPaisas: returnsAgg.reversed_cogs,
+    });
+    const netSales = profitSummary.netSalesPaisas;
+    const grossProfitPaisas = profitSummary.grossProfitPaisas;
     const netProfitPaisas = grossProfitPaisas - expensesAgg.total_expenses;
 
     res.json({
@@ -1695,7 +1717,10 @@ export function createApiRouter(): express.Router {
         return { id: saleId, invoiceNo };
       });
 
-      // Auto-backup policy after completed sale
+      // Auto-backup policy after completed sale. Keep the sale committed even
+      // if a removable backup destination is unavailable, but return a warning
+      // so the cashier is not left believing the USB snapshot succeeded.
+      let backupWarning: string | undefined;
       if (settings.autoBackupAfterSale) {
         try {
           createDatabaseBackup('AUTO_SALE', req.user!.username, settings.backupDirectory);
@@ -1703,6 +1728,7 @@ export function createApiRouter(): express.Router {
           // A removable drive may be absent. Keep the completed sale intact,
           // but make the missed backup visible in logs and the audit trail.
           const message = backupError instanceof Error ? backupError.message : String(backupError);
+          backupWarning = message;
           console.error(`Automatic post-sale backup FAILED for invoice ${createdSale.invoiceNo}: ${message}`);
           try {
             writeAuditLog(getDb(), req.user!.id, req.user!.username, 'BACKUP_FAILED', 'backup', createdSale.invoiceNo, message);
@@ -1713,7 +1739,7 @@ export function createApiRouter(): express.Router {
       }
 
       const fullSale = fetchSaleWithItems(createdSale.id);
-      res.status(201).json(fullSale);
+      res.status(201).json(fullSale ? { ...fullSale, backupWarning } : fullSale);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
@@ -3083,7 +3109,7 @@ export function createApiRouter(): express.Router {
 
     const returnsSummary = db
       .prepare(
-        `SELECT COALESCE(SUM(sr.total_paisas), 0) as returns_total,
+        `SELECT COALESCE(SUM(sri.line_total_paisas), 0) as returns_net_sales,
                 COALESCE(SUM(sri.cogs_reversed_paisas), 0) as reversed_cogs
          FROM sales_returns sr
          LEFT JOIN sales_return_items sri ON sri.sales_return_id = sr.id
@@ -3145,7 +3171,10 @@ export function createApiRouter(): express.Router {
       salesByMed,
       salesByCashier,
       salesSummary,
-      returnsSummary,
+      returnsSummary: {
+        returns_net_sales: Number(returnsSummary.returns_net_sales || 0),
+        reversed_cogs: Number(returnsSummary.reversed_cogs || 0),
+      },
       expensesByCategory,
       categorySales,
       paymentMethodBreakdown,
@@ -3410,6 +3439,44 @@ export function createApiRouter(): express.Router {
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // Restore an exported SQLite backup selected from a USB drive or another PC.
+  // The current database is snapshotted by restoreDatabaseFromFile before replacement.
+  router.post('/backups/restore-upload', requirePerm('backup'), (req: AuthedRequest, res: Response) => {
+    const { fileName, fileBase64 } = req.body as { fileName?: string; fileBase64?: string };
+    const safeName = String(fileName || 'backup.db').slice(0, 180);
+    const encoded = String(fileBase64 || '');
+    const maxBytes = 25 * 1024 * 1024;
+    if (!/\.(db|sqlite|sqlite3)$/i.test(safeName)) {
+      res.status(400).json({ error: 'Choose an SQLite backup file (.db, .sqlite or .sqlite3).' });
+      return;
+    }
+    if (!encoded || encoded.length > Math.ceil(maxBytes / 3) * 4 + 8 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+      res.status(400).json({ error: 'The backup file is empty, invalid or larger than 25 MB.' });
+      return;
+    }
+
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.length === 0 || bytes.length > maxBytes) {
+      res.status(400).json({ error: 'The backup file must be between 1 byte and 25 MB.' });
+      return;
+    }
+    if (bytes.subarray(0, 16).toString('binary') !== 'SQLite format 3\0') {
+      res.status(400).json({ error: 'The selected file is not a valid SQLite database backup.' });
+      return;
+    }
+
+    const tempPath = path.join(os.tmpdir(), `al-dawa-restore-${process.pid}-${Date.now()}.db`);
+    try {
+      fs.writeFileSync(tempPath, bytes, { flag: 'wx' });
+      restoreDatabaseFromFile(tempPath, req.user!.username);
+      res.json({ ok: true, restoredFileName: safeName });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    } finally {
+      try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* preserve restore result */ }
     }
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Download, Printer, ShieldCheck, DatabaseBackup, RefreshCw } from 'lucide-react';
 import { apiFetch, downloadCsv, formatPkr, getBusinessDateString, addDaysToDateString } from '../lib/api';
 import type { AppSettings, AuditLog, BackupRecord, PermissionKey, Role, User } from '../types';
@@ -31,7 +31,7 @@ interface ReportPayload {
   salesByMed: Array<{ name: string; generic_name: string; qty_base: number; revenue_paisas: number; cogs_paisas: number }>;
   salesByCashier: Array<{ cashier_name: string; invoice_count: number; total_paisas: number }>;
   salesSummary: { gross_sales: number; discounts: number; taxes: number; net_billed: number; cogs: number };
-  returnsSummary: { returns_total: number; reversed_cogs: number };
+  returnsSummary: { returns_net_sales: number; reversed_cogs: number };
   expensesByCategory: Array<{ category: string; total_paisas: number; count: number }>;
   categorySales: Array<{ category: string; revenue_paisas: number }>;
   paymentMethodBreakdown: Array<{ payment_method: string; count: number; total_paisas: number }>;
@@ -56,6 +56,8 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [integrityResult, setIntegrityResult] = useState<{ sqliteIntegrity: string; foreignKeyViolations: number; checkedAt: string } | null>(null);
   const [pendingRestore, setPendingRestore] = useState<{ id: number; name: string } | null>(null);
+  const [pendingFileRestore, setPendingFileRestore] = useState<File | null>(null);
+  const restoreFileInputRef = useRef<HTMLInputElement>(null);
 
   const [newUser, setNewUser] = useState({ username: '', fullName: '', password: '', roleId: '' });
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -86,13 +88,14 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
       if (e.ctrlKey && e.key.toLowerCase() === 's' && mode === 'settings') {
         e.preventDefault();
         settingsFormRef.current?.requestSubmit();
-      } else if (e.key === 'Escape' && pendingRestore) {
+      } else if (e.key === 'Escape' && (pendingRestore || pendingFileRestore)) {
         setPendingRestore(null);
+        setPendingFileRestore(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode, pendingRestore]);
+  }, [mode, pendingRestore, pendingFileRestore]);
 
   const applyPeriodPreset = (p: 'daily' | 'weekly' | 'monthly' | 'yearly') => {
     setPeriodPreset(p);
@@ -284,10 +287,51 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
       });
       setMsg(`Database restored from ${pendingRestore.name}. A pre-restore safety snapshot was created first.`);
       setPendingRestore(null);
-      await loadModeData();
+      window.setTimeout(() => window.location.reload(), 700);
     } catch (e2) {
       setErr((e2 as Error).message);
       setPendingRestore(null);
+    }
+  };
+
+  const handleSelectRestoreFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] || null;
+    event.target.value = '';
+    if (!file) return;
+    if (!/\.(db|sqlite|sqlite3)$/i.test(file.name)) {
+      setErr('Choose an Al-Dawa SQLite backup file (.db, .sqlite or .sqlite3).');
+      return;
+    }
+    if (file.size <= 0 || file.size > 25 * 1024 * 1024) {
+      setErr('The backup file must be between 1 byte and 25 MB.');
+      return;
+    }
+    setErr('');
+    setPendingRestore(null);
+    setPendingFileRestore(file);
+  };
+
+  const handleConfirmFileRestore = async () => {
+    if (!pendingFileRestore) return;
+    setErr('');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read the selected backup file.'));
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read the selected backup file.'));
+        reader.readAsDataURL(pendingFileRestore);
+      });
+      const fileBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      await apiFetch('/api/backups/restore-upload', {
+        method: 'POST',
+        body: JSON.stringify({ fileName: pendingFileRestore.name, fileBase64 }),
+      });
+      setMsg(`Database restored from ${pendingFileRestore.name}. A pre-restore safety snapshot was created first.`);
+      setPendingFileRestore(null);
+      window.setTimeout(() => window.location.reload(), 700);
+    } catch (e2) {
+      setErr((e2 as Error).message);
+      setPendingFileRestore(null);
     }
   };
 
@@ -307,7 +351,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   };
 
   const totalExpensesPaisas = report?.expensesByCategory.reduce((a, e) => a + e.total_paisas, 0) || 0;
-  const netSalesPaisas = (report?.salesSummary.net_billed || 0) - (report?.returnsSummary.returns_total || 0);
+  const netSalesPaisas = (report?.salesSummary.gross_sales || 0) - (report?.salesSummary.discounts || 0) - (report?.returnsSummary.returns_net_sales || 0);
   const netCogsPaisas = (report?.salesSummary.cogs || 0) - (report?.returnsSummary.reversed_cogs || 0);
   const grossProfitPaisas = netSalesPaisas - netCogsPaisas;
   const netProfitPaisas = grossProfitPaisas - totalExpensesPaisas;
@@ -431,7 +475,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                   <div>
                     <div className="text-[#64748B]">Discounts &amp; Returns</div>
                     <div className="font-mono font-bold text-[#D97706] mt-1">
-                      -{formatPkr(report.salesSummary.discounts + report.returnsSummary.returns_total)}
+                      -{formatPkr(report.salesSummary.discounts + report.returnsSummary.returns_net_sales)}
                     </div>
                   </div>
                   <div>
@@ -873,11 +917,18 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
       {mode === 'backup' && (
         <div className="space-y-4">
+          <input
+            ref={restoreFileInputRef}
+            type="file"
+            accept=".db,.sqlite,.sqlite3,application/x-sqlite3"
+            className="hidden"
+            onChange={handleSelectRestoreFile}
+          />
           <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-[#172B4D]">Backup &amp; Restore</h2>
               <p className="text-xs text-[#64748B]">
-                Verified SQLite snapshots · Folder: <span className="font-mono">{settings.backupDirectory}</span>
+                Verified SQLite snapshots · Keeps the latest 30 days · Folder: <span className="font-mono">{settings.backupDirectory}</span>
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -888,6 +939,14 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
                 Check Database Health
+              </button>
+              <button
+                type="button"
+                onClick={() => restoreFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-[#CBD5E1] text-[#172B4D] hover:bg-[#F3F5F9] rounded cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Restore from USB / File
               </button>
               <button
                 type="button"
@@ -955,6 +1014,22 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {pendingFileRestore && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172B4D]/50 p-4" role="dialog" aria-modal="true" aria-labelledby="restore-file-title">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg shadow-xl w-full max-w-lg p-5 space-y-3 text-xs">
+            <h3 id="restore-file-title" className="text-sm font-bold text-[#172B4D]">Restore Database from USB / File</h3>
+            <p className="text-[#64748B]">Selected file: <strong className="font-mono text-[#172B4D] break-all">{pendingFileRestore.name}</strong></p>
+            <p className="text-[#B45309] bg-amber-50 border border-amber-200 rounded p-3">
+              This replaces the current pharmacy database with the selected backup. A safety backup of the current database will be created on this PC first. Do not close the application during restore.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPendingFileRestore(null)} className="px-3.5 py-1.5 border border-[#E2E8F0] rounded text-[#64748B] cursor-pointer">Cancel (Esc)</button>
+              <button type="button" onClick={() => void handleConfirmFileRestore()} className="px-4 py-1.5 font-semibold text-white bg-[#D97706] rounded cursor-pointer">Restore This File</button>
+            </div>
           </div>
         </div>
       )}

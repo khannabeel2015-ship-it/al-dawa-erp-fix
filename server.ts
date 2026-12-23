@@ -76,7 +76,8 @@ async function startServer() {
   dailyBackupTimer.unref();
 
   const app = express();
-  app.use(express.json({ limit: '10mb' }));
+  // Allow bounded base64 uploads for restoring SQLite backups selected from removable drives.
+  app.use(express.json({ limit: '40mb' }));
 
   app.use('/api', createApiRouter());
   app.get('/healthz', (_req, res) => {
