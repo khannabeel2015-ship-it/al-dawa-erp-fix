@@ -1213,27 +1213,27 @@ export function TransactionsModules({
                         </label>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 items-end">
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'Retail / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
                           <input type="number" min={0} step="0.01" value={it.pricingMode === 'AUTO' ? it.tpRupees : it.manualCostRupees} onChange={(e) => updatePurchaseItem(idx, it.pricingMode === 'AUTO' ? { tpRupees: e.target.value } : { manualCostRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Retail discount %</span>
                           <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.discountPercent} onChange={(e) => updatePurchaseItem(idx, { discountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Extra disc. %</span>
                           <input type="number" min={0} max={100} step="0.01" disabled={it.pricingMode === 'MANUAL'} value={it.extraDiscountPercent} onChange={(e) => updatePurchaseItem(idx, { extraDiscountPercent: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white disabled:bg-slate-100" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">Bonus qty</span>
                           <input type="number" min={0} step={1} value={it.bonusQty} onChange={(e) => updatePurchaseItem(idx, { bonusQty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">GST (Rs.)</span>
                           <input type="number" min={0} step="0.01" value={it.gstRupees} onChange={(e) => updatePurchaseItem(idx, { gstRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                         </label>
-                        <label className="col-span-2 block">
+                        <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">ADD.GST (Rs.)</span>
                           <input type="number" min={0} step="0.01" value={it.addGstRupees} onChange={(e) => updatePurchaseItem(idx, { addGstRupees: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" />
                         </label>
