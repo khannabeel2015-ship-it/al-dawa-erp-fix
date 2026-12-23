@@ -14,6 +14,20 @@ import type {
 
 type StockSubTab = 'STOCK' | 'BATCHES' | 'EXPIRY' | 'ADJUSTMENT';
 
+type MedicineCatalogueCache = {
+  medicines: Medicine[];
+  categories: MedicineCategory[];
+  manufacturers: Manufacturer[];
+  suppliers: Supplier[];
+  loadedAt: number;
+};
+
+// Keep the catalogue in memory when navigating away and back. A short TTL
+// avoids repeatedly downloading the full catalogue while allowing stock and
+// medicine changes from other screens to appear soon.
+let medicineCatalogueCache: MedicineCatalogueCache | null = null;
+const MEDICINE_CATALOGUE_CACHE_TTL_MS = 60_000;
+
 interface InventoryModulesProps {
   mode: 'medicines' | 'stock';
   initialSubTab?: string;
@@ -24,12 +38,12 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const [stockTab, setStockTab] = useState<StockSubTab>('STOCK');
   const [expiryWindow, setExpiryWindow] = useState<'ALL' | 'EXPIRED' | '30' | '60' | '90'>('ALL');
 
-  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const [medicines, setMedicines] = useState<Medicine[]>(() => mode === 'medicines' ? medicineCatalogueCache?.medicines ?? [] : []);
   const [batches, setBatches] = useState<MedicineBatch[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
-  const [categories, setCategories] = useState<MedicineCategory[]>([]);
-  const [manufacturers, setManufacturers] = useState<Manufacturer[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [categories, setCategories] = useState<MedicineCategory[]>(() => mode === 'medicines' ? medicineCatalogueCache?.categories ?? [] : []);
+  const [manufacturers, setManufacturers] = useState<Manufacturer[]>(() => mode === 'medicines' ? medicineCatalogueCache?.manufacturers ?? [] : []);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => mode === 'medicines' ? medicineCatalogueCache?.suppliers ?? [] : []);
   const [query, setQuery] = useState('');
   const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT'>('ALL');
   const [msg, setMsg] = useState('');
@@ -124,6 +138,13 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
         apiFetch<Supplier[]>('/api/suppliers', { signal: controller.signal }),
       ]);
       if (requestId !== loadRequestId.current) return;
+      medicineCatalogueCache = {
+        medicines: meds,
+        categories: meta.categories,
+        manufacturers: meta.manufacturers,
+        suppliers: supp,
+        loadedAt: Date.now(),
+      };
       setMedicines(meds);
       setCategories(meta.categories);
       setManufacturers(meta.manufacturers);
@@ -153,7 +174,10 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   };
 
   useEffect(() => {
-    void loadData();
+    const cacheIsFresh = mode === 'medicines'
+      && medicineCatalogueCache
+      && Date.now() - medicineCatalogueCache.loadedAt < MEDICINE_CATALOGUE_CACHE_TTL_MS;
+    if (!cacheIsFresh) void loadData();
     return () => { loadRequestId.current += 1; loadController.current?.abort(); };
   }, [mode]);
 
