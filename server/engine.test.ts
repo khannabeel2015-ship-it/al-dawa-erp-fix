@@ -7,6 +7,7 @@ import initSqlJs from 'sql.js';
 import { createDailyBackupIfNeeded, recoverDatabaseFile, replaceDatabaseFile } from './db.ts';
 import {
   DB_PATH,
+  clearBusinessDataPreservingMedicineCatalogue,
   getActiveSqliteDriver,
   getDatabaseHealth,
   getDb,
@@ -430,5 +431,122 @@ test('sql.js adapter rolls back an in-memory write when snapshot persistence fai
     fs.writeFileSync = originalWriteFileSync;
     adapter.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('Business reset preserves the medicine catalogue exactly and clears operational records', async () => {
+  delete process.env.ALDAWA_SQLITE_DRIVER;
+  resetDbInstanceForTesting();
+  try {
+    await initDb();
+    seedIfEmpty();
+    const db = getDb();
+    const now = new Date().toISOString();
+    const admin = db.prepare("SELECT id FROM users WHERE username = 'admin'").get() as { id: number };
+    const category = db.prepare('INSERT INTO medicine_categories (name) VALUES (?)').run('Reset Test Category');
+    const manufacturer = db.prepare('INSERT INTO manufacturers (name) VALUES (?)').run('Reset Test Manufacturer');
+    const supplier = db.prepare('INSERT INTO suppliers (name, opening_payable_paisas, created_at) VALUES (?, ?, ?)').run('Reset Test Supplier', 250000, now);
+    const medicine = db.prepare(`
+      INSERT INTO medicines (
+        name, generic_name, brand, manufacturer_id, category_id, barcode, description,
+        purchase_price_paisas, tablet_price_paisas, strip_price_paisas, box_price_paisas,
+        default_supplier_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'Catalogue Must Survive', 'Test Generic', 'Test Brand',
+      Number(manufacturer.lastInsertRowid), Number(category.lastInsertRowid),
+      'RESET-CATALOGUE-001', 'Keep every catalogue field intact',
+      12345, 15000, 150000, 1500000, Number(supplier.lastInsertRowid), now
+    );
+    const medicineId = Number(medicine.lastInsertRowid);
+    const catalogueBefore = db.prepare('SELECT * FROM medicines WHERE id = ?').get(medicineId);
+    const categoriesBefore = db.prepare('SELECT * FROM medicine_categories ORDER BY id').all();
+    const manufacturersBefore = db.prepare('SELECT * FROM manufacturers ORDER BY id').all();
+
+    const customer = db.prepare('INSERT INTO customers (name, created_at) VALUES (?, ?)').run('Reset Test Customer', now);
+    const customerId = Number(customer.lastInsertRowid);
+    const batch = db.prepare(`
+      INSERT INTO medicine_batches
+        (medicine_id, batch_number, expiry_date, purchase_cost_paisas, cost_per_base_x100,
+         initial_qty_base, qty_base, supplier_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(medicineId, 'RESET-BATCH-1', '2030-12-31', 10000, 10000, 20, 20, Number(supplier.lastInsertRowid), now);
+    const batchId = Number(batch.lastInsertRowid);
+    const purchase = db.prepare(`
+      INSERT INTO purchases (purchase_no, supplier_id, purchase_date, total_paisas, user_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run('RESET-PUR-1', Number(supplier.lastInsertRowid), '2026-12-23', 20000, admin.id, now);
+    const purchaseId = Number(purchase.lastInsertRowid);
+    db.prepare(`
+      INSERT INTO purchase_items
+        (purchase_id, medicine_id, batch_id, batch_number, expiry_date, unit, qty, qty_base, unit_cost_paisas, line_total_paisas)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(purchaseId, medicineId, batchId, 'RESET-BATCH-1', '2030-12-31', 'Tablet', 20, 20, 1000, 20000);
+    db.prepare(`
+      INSERT INTO stock_movements
+        (medicine_id, batch_id, movement_type, qty_delta_base, balance_after_base, reference_type, reference_id, user_id, created_at)
+      VALUES (?, ?, 'PURCHASE', 20, 20, 'PURCHASE', ?, ?, ?)
+    `).run(medicineId, batchId, String(purchaseId), admin.id, now);
+    const sale = db.prepare(`
+      INSERT INTO sales (invoice_no, customer_id, sale_date, grand_total_paisas, user_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run('RESET-SALE-1', customerId, '2026-12-23', 5000, admin.id, now);
+    const saleId = Number(sale.lastInsertRowid);
+    db.prepare(`
+      INSERT INTO sale_items (sale_id, medicine_id, unit, qty, qty_base, unit_price_paisas, line_total_paisas)
+      VALUES (?, ?, 'Tablet', 1, 1, 5000, 5000)
+    `).run(saleId, medicineId);
+    db.prepare(`
+      INSERT INTO customer_transactions (tx_ref, customer_id, tx_type, debit_paisas, user_id, created_at)
+      VALUES ('RESET-CT-1', ?, 'SALE', 5000, ?, ?)
+    `).run(customerId, admin.id, now);
+    db.prepare(`
+      INSERT INTO supplier_transactions (tx_ref, supplier_id, tx_type, credit_paisas, user_id, created_at)
+      VALUES ('RESET-ST-1', ?, 'PURCHASE', 20000, ?, ?)
+    `).run(Number(supplier.lastInsertRowid), admin.id, now);
+    db.prepare(`
+      INSERT INTO expenses (expense_ref, category, title, amount_paisas, payment_method, expense_date, user_id, created_at)
+      VALUES ('RESET-EXP-1', 'Test', 'Reset test expense', 1000, 'CASH', '2026-12-23', ?, ?)
+    `).run(admin.id, now);
+    db.prepare(`
+      INSERT INTO cashbook (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, description, user_id, created_at)
+      VALUES ('RESET-CASH-1', '2026-12-23', 'TEST', 'IN', 1000, 'CASH', 'Reset test cash', ?, ?)
+    `).run(admin.id, now);
+    db.prepare(`
+      INSERT INTO daily_sessions (business_date, opening_cash_paisas, opened_at, opened_by)
+      VALUES ('2026-12-23', 10000, ?, ?)
+    `).run(now, admin.id);
+
+    const userCountBefore = Number((db.prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c);
+    const roleCountBefore = Number((db.prepare('SELECT COUNT(*) AS c FROM roles').get() as { c: number }).c);
+    const settingsBefore = db.prepare('SELECT key, value FROM application_settings ORDER BY key').all();
+
+    runInTransaction((tx) => clearBusinessDataPreservingMedicineCatalogue(tx));
+
+    assert.deepEqual(db.prepare('SELECT * FROM medicines WHERE id = ?').get(medicineId), catalogueBefore);
+    assert.deepEqual(db.prepare('SELECT * FROM medicine_categories ORDER BY id').all(), categoriesBefore);
+    assert.deepEqual(db.prepare('SELECT * FROM manufacturers ORDER BY id').all(), manufacturersBefore);
+    assert.equal(Number((db.prepare('SELECT COUNT(*) AS c FROM suppliers').get() as { c: number }).c), 1);
+    assert.equal(Number((db.prepare('SELECT opening_payable_paisas FROM suppliers WHERE id = ?').get(Number(supplier.lastInsertRowid)) as { opening_payable_paisas: number }).opening_payable_paisas), 0);
+    assert.equal(Number((db.prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c), userCountBefore);
+    assert.equal(Number((db.prepare('SELECT COUNT(*) AS c FROM roles').get() as { c: number }).c), roleCountBefore);
+    assert.deepEqual(db.prepare('SELECT key, value FROM application_settings ORDER BY key').all(), settingsBefore);
+
+    for (const table of [
+      'medicine_batches', 'stock_movements', 'purchases', 'purchase_items',
+      'purchase_payments', 'purchase_returns', 'purchase_return_items',
+      'sales', 'sale_items', 'sale_item_allocations', 'sale_payments',
+      'sales_returns', 'sales_return_items', 'expenses', 'customer_transactions',
+      'supplier_transactions', 'cashbook', 'held_sales', 'daily_sessions'
+    ]) {
+      const row = db.prepare(`SELECT COUNT(*) AS c FROM "${table}"`).get() as { c: number };
+      assert.equal(Number(row.c), 0, `Expected ${table} to be cleared`);
+    }
+    const walkIn = db.prepare('SELECT name, opening_balance_paisas FROM customers WHERE is_walk_in = 1').get() as { name: string; opening_balance_paisas: number };
+    assert.deepEqual(walkIn, { name: 'Walk-in Customer', opening_balance_paisas: 0 });
+    assert.equal(Number((db.prepare('SELECT COUNT(*) AS c FROM customers').get() as { c: number }).c), 1);
+  } finally {
+    resetDbInstanceForTesting();
   }
 });
