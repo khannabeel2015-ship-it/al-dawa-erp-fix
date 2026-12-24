@@ -35,6 +35,11 @@ function getPurchaseUnitCostRupees(medicine: Medicine, unit: SellingUnit): strin
 }
 
 type PurchasePricingMode = 'AUTO' | 'MANUAL';
+interface LastPurchaseCost {
+  costPerBaseX100: number;
+  purchaseDate: string;
+  supplierName: string;
+}
 interface PurchaseEntryItem {
   medicineId: string;
   batchNumber: string;
@@ -49,6 +54,7 @@ interface PurchaseEntryItem {
   manualCostRupees: string;
   gstRupees: string;
   addGstRupees: string;
+  lastPurchase?: LastPurchaseCost | null;
 }
 
 function createPurchaseEntryItem(medicine: Medicine, unit: SellingUnit): PurchaseEntryItem {
@@ -68,6 +74,7 @@ function createPurchaseEntryItem(medicine: Medicine, unit: SellingUnit): Purchas
     manualCostRupees: defaultNetRate,
     gstRupees: '0',
     addGstRupees: '0',
+    lastPurchase: null,
   };
 }
 
@@ -132,6 +139,39 @@ export function TransactionsModules({
   const [purchaseSearchActiveIndex, setPurchaseSearchActiveIndex] = useState(0);
   const updatePurchaseItem = (index: number, patch: Partial<PurchaseEntryItem>) => {
     setPurItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  };
+
+  const selectPurchaseMedicine = (index: number, medicine: Medicine, currentItem: PurchaseEntryItem) => {
+    const defaults = createPurchaseEntryItem(medicine, getEnabledUnits(medicine).slice(-1)[0]);
+    updatePurchaseItem(index, {
+      ...defaults,
+      batchNumber: currentItem.batchNumber,
+      expiryDate: currentItem.expiryDate,
+      qty: currentItem.qty,
+      bonusQty: currentItem.bonusQty,
+      gstRupees: currentItem.gstRupees,
+      addGstRupees: currentItem.addGstRupees,
+    });
+    void apiFetch<LastPurchaseCost | null>(`/api/purchases/last-cost/${medicine.id}`)
+      .then((last) => {
+        if (!last) return;
+        setPurItems((current) => current.map((item, itemIndex) => {
+          if (itemIndex !== index || item.medicineId !== String(medicine.id)) return item;
+          const factor = item.unit === 'BOX'
+            ? medicine.boxToStrip * medicine.stripToTablet
+            : item.unit === 'STRIP' ? medicine.stripToTablet : 1;
+          const unitCostPaisas = Math.round(last.costPerBaseX100 * factor / 100);
+          return {
+            ...item,
+            lastPurchase: last,
+            pricingMode: 'MANUAL',
+            manualCostRupees: (unitCostPaisas / 100).toFixed(2),
+          };
+        }));
+      })
+      .catch(() => {
+        // Purchase entry remains usable with its normal retail/TP defaults if history cannot be loaded.
+      });
   };
 
   // Sales Return state
@@ -1104,22 +1144,7 @@ export function TransactionsModules({
                                 } else if (e.key === 'Enter' && matches.length) {
                                   e.preventDefault();
                                   const selected = matches[purchaseSearchActiveIndex] || matches[0];
-                                  const defaults = createPurchaseEntryItem(selected, getEnabledUnits(selected).slice(-1)[0]);
-                                  const sameMedicine = it.medicineId === String(selected.id);
-                                  updatePurchaseItem(idx, {
-                                    ...defaults,
-                                    medicineId: String(selected.id),
-                                    batchNumber: it.batchNumber,
-                                    expiryDate: it.expiryDate,
-                                    qty: it.qty,
-                                    bonusQty: it.bonusQty,
-                                    gstRupees: it.gstRupees,
-                                    addGstRupees: it.addGstRupees,
-                                    pricingMode: it.pricingMode,
-                                    discountPercent: it.discountPercent,
-                                    extraDiscountPercent: it.extraDiscountPercent,
-                                    manualCostRupees: sameMedicine && it.pricingMode === 'MANUAL' ? it.manualCostRupees : defaults.manualCostRupees,
-                                  });
+                                  selectPurchaseMedicine(idx, selected, it);
                                   setPurchaseMedicineSearch((current) => {
                                     const next = { ...current };
                                     delete next[idx];
@@ -1147,22 +1172,7 @@ export function TransactionsModules({
                                     type="button"
                                     onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => {
-                                      const defaults = createPurchaseEntryItem(match, getEnabledUnits(match).slice(-1)[0]);
-                                      const sameMedicine = it.medicineId === String(match.id);
-                                      updatePurchaseItem(idx, {
-                                        ...defaults,
-                                        medicineId: String(match.id),
-                                        batchNumber: it.batchNumber,
-                                        expiryDate: it.expiryDate,
-                                        qty: it.qty,
-                                        bonusQty: it.bonusQty,
-                                        gstRupees: it.gstRupees,
-                                        addGstRupees: it.addGstRupees,
-                                        pricingMode: it.pricingMode,
-                                        discountPercent: it.discountPercent,
-                                        extraDiscountPercent: it.extraDiscountPercent,
-                                        manualCostRupees: sameMedicine && it.pricingMode === 'MANUAL' ? it.manualCostRupees : defaults.manualCostRupees,
-                                      });
+                                      selectPurchaseMedicine(idx, match, it);
                                       setPurchaseMedicineSearch((current) => {
                                     const next = { ...current };
                                     delete next[idx];
@@ -1199,7 +1209,13 @@ export function TransactionsModules({
                               const unit = e.target.value as SellingUnit;
                               if (med) {
                                 const defaults = createPurchaseEntryItem(med, unit);
-                                updatePurchaseItem(idx, { unit, tpRupees: defaults.tpRupees, manualCostRupees: defaults.manualCostRupees });
+                                const factor = unit === 'BOX' ? med.boxToStrip * med.stripToTablet : unit === 'STRIP' ? med.stripToTablet : 1;
+                                const lastCost = it.lastPurchase ? (Math.round(it.lastPurchase.costPerBaseX100 * factor / 100) / 100).toFixed(2) : defaults.manualCostRupees;
+                                updatePurchaseItem(idx, {
+                                  unit,
+                                  tpRupees: defaults.tpRupees,
+                                  manualCostRupees: lastCost,
+                                });
                               }
                             }}
                             className="w-full px-2 py-1.5 border border-[#E2E8F0] rounded bg-white"
@@ -1212,6 +1228,14 @@ export function TransactionsModules({
                           <input type="number" min={1} step={1} value={it.qty} onChange={(e) => updatePurchaseItem(idx, { qty: e.target.value })} className="w-full px-2 py-1.5 font-mono border border-[#E2E8F0] rounded bg-white" required />
                         </label>
                       </div>
+                      {it.lastPurchase && (
+                        <div className="rounded-md border border-blue-100 bg-blue-50/70 px-3 py-2 text-[10px] text-[#334155] flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <strong className="text-[#1D4ED8]">Last net purchase cost: {formatPkr(Math.round(it.lastPurchase.costPerBaseX100 * (it.unit === 'BOX' ? (med?.boxToStrip || 1) * (med?.stripToTablet || 1) : it.unit === 'STRIP' ? (med?.stripToTablet || 1) : 1) / 100))} / {med ? getUnitLabel(med, it.unit) : it.unit}</strong>
+                          <span>Previous date: {it.lastPurchase.purchaseDate}</span>
+                          <span>Supplier: {it.lastPurchase.supplierName}</span>
+                          <span className="text-[#64748B]">Loaded as an editable manual net rate; switch to Auto to use current retail/TP discounts.</span>
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2 items-end">
                         <label className="block min-w-0">
                           <span className="block text-[10px] font-semibold text-[#64748B] mb-1">{it.pricingMode === 'AUTO' ? 'Retail / unit (Rs.)' : 'Manual net rate (Rs.)'}</span>
