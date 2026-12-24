@@ -38,10 +38,19 @@ interface ReportPayload {
   fastMoving: Array<{ id: number; name: string; strength: string; sold_base: number; revenue_paisas: number; stock_base: number }>;
   slowMoving: Array<{ id: number; name: string; strength: string; sold_base: number; revenue_paisas: number; stock_base: number }>;
   purchasesSummary: { invoice_count: number; total_paisas: number; paid_paisas: number };
+  financialPosition: { cash_in_hand: number; receivables: number; payables: number; stock_value: number };
+  stockHealth: { out_of_stock: number; low_stock: number; healthy_stock: number };
+  expirySummary: { expired_batches: number; expiring_batches: number };
+  expiryBatches: Array<{ medicine_name: string; batch_number: string; expiry_date: string; qty_base: number; value_paisas: number }>;
+  customerBalances: Array<{ id: number; name: string; phone: string; balance_paisas: number }>;
+  supplierBalances: Array<{ id: number; name: string; phone: string; balance_paisas: number }>;
+  salesTrend: Array<{ period: string; bills: number; net_sales_paisas: number; tax_paisas: number; cogs_paisas: number }>;
+  cashFlow: Array<{ direction: string; payment_method: string; entries: number; total_paisas: number }>;
+  taxSummary: { sales_tax_paisas: number; purchase_tax_paisas: number };
 }
 
 export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSettingsUpdated }: AnalyticsAdminModulesProps) {
-  const [reportTab, setReportTab] = useState<'SUMMARY' | 'VELOCITY'>('SUMMARY');
+  const [reportTab, setReportTab] = useState<'SUMMARY' | 'VELOCITY' | 'TRENDS' | 'INVENTORY' | 'ACCOUNTS' | 'TAX'>('SUMMARY');
   const [userTab, setUserTab] = useState<'USERS' | 'AUDIT'>('USERS');
 
   const [periodPreset, setPeriodPreset] = useState<'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'>('monthly');
@@ -77,7 +86,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
   useEffect(() => {
     if (mode === 'reports') {
-      setReportTab(initialSubTab === 'VELOCITY' ? 'VELOCITY' : 'SUMMARY');
+      setReportTab((['VELOCITY', 'TRENDS', 'INVENTORY', 'ACCOUNTS', 'TAX'].includes(initialSubTab || '') ? initialSubTab : 'SUMMARY') as typeof reportTab);
     } else if (mode === 'users') {
       setUserTab(initialSubTab === 'AUDIT' ? 'AUDIT' : 'USERS');
     }
@@ -382,9 +391,20 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
               >
                 Profit, Sales &amp; Tax Summary
               </button>
+              {([
+                ['TRENDS', 'Sales Trends'],
+                ['INVENTORY', 'Inventory & Expiry'],
+                ['ACCOUNTS', 'Receivables & Payables'],
+                ['TAX', 'Tax & Cash Flow'],
+              ] as const).map(([key, label]) => (
+                <button key={key} type="button" onClick={() => setReportTab(key)}
+                  className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
+                    reportTab === key ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
+                  }`}>{label}</button>
+              ))}
               <button
                 type="button"
-                onClick={() => setReportTab('VELOCITY')}
+                onClick={() => setReportTab('VELOCITY')
                 className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
                   reportTab === 'VELOCITY' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
                 }`}
@@ -465,6 +485,15 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
           {report && reportTab === 'SUMMARY' && (
             <>
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+                {[['Cash in hand', report.financialPosition.cash_in_hand], ['Customer receivables', report.financialPosition.receivables], ['Supplier payables', report.financialPosition.payables], ['Stock value at cost', report.financialPosition.stock_value]].map(([label, value]) => (
+                  <div key={String(label)} className="bg-white border border-[#E2E8F0] rounded-lg p-4">
+                    <div className="text-xs text-[#64748B]">{label}</div>
+                    <div className="text-lg font-bold font-mono tabular-nums mt-1">{formatPkr(Number(value))}</div>
+                    <div className="text-[10px] text-[#94A3B8] mt-1">{String(label).includes('Cash') || String(label).includes('receivables') || String(label).includes('payables') ? 'Current outstanding position' : 'Unexpired on-hand stock at recorded batch cost'}</div>
+                  </div>
+                ))}
+              </div>
               <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
                 <h3 className="text-sm font-bold text-[#172B4D] mb-3">Profit &amp; Loss Statement ({fromDate} to {toDate})</h3>
                 <div className="grid grid-cols-2 md:grid-cols-6 gap-4 text-xs">
@@ -581,6 +610,56 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                 </div>
               </div>
             </>
+          )}
+
+          {report && reportTab === 'TRENDS' && (
+            <div className="space-y-4">
+              <section className="bg-white border border-[#E2E8F0] rounded-lg p-4">
+                <div className="flex items-center justify-between gap-3 mb-4"><div><h3 className="text-sm font-bold text-[#172B4D]">Sales trend</h3><p className="text-xs text-[#64748B]">Net sales exclude recorded sales tax. Returns are shown in the P&amp;L separately.</p></div><span className="text-[11px] text-[#64748B]">{report.salesTrend.length} periods</span></div>
+                {report.salesTrend.length === 0 ? <p className="text-xs text-[#64748B] py-8 text-center">No sales in this date range.</p> : <div className="space-y-3">
+                  {report.salesTrend.map((row) => { const max = Math.max(1, ...report.salesTrend.map(x => x.net_sales_paisas)); return <div key={row.period} className="grid grid-cols-[90px_1fr_120px] gap-3 items-center text-xs"><span className="font-mono text-[#64748B]">{row.period}</span><div className="h-3 bg-[#F1F5F9] rounded overflow-hidden"><div className="h-full bg-[#3978D5] rounded" style={{width:`${Math.max(1, row.net_sales_paisas/max*100)}%`}} /></div><span className="text-right font-mono font-semibold">{formatPkr(row.net_sales_paisas)}</span></div>; })}
+                </div>}
+              </section>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Bills in period</div><div className="text-xl font-bold mt-1">{report.salesTrend.reduce((n,r)=>n+r.bills,0).toLocaleString()}</div></div>
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Purchases in period</div><div className="text-xl font-bold mt-1">{report.purchasesSummary.invoice_count.toLocaleString()}</div><div className="text-xs text-[#64748B] mt-1">{formatPkr(report.purchasesSummary.total_paisas)}</div></div>
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Expenses in period</div><div className="text-xl font-bold mt-1">{formatPkr(totalExpensesPaisas)}</div></div>
+              </div>
+            </div>
+          )}
+
+          {report && reportTab === 'INVENTORY' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                {[['Stock at cost', formatPkr(report.financialPosition.stock_value)], ['Healthy medicines', report.stockHealth.healthy_stock], ['Low stock', report.stockHealth.low_stock], ['Out of stock', report.stockHealth.out_of_stock], ['Expiring batches (60d)', report.expirySummary.expiring_batches]].map(([label,value]) => <div key={String(label)} className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">{label}</div><div className="text-lg font-bold mt-1 tabular-nums">{value}</div></div>)}
+              </div>
+              <section className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden"><div className="px-4 py-3 border-b border-[#E2E8F0]"><h3 className="text-sm font-bold">Expiry watchlist</h3><p className="text-xs text-[#64748B]">Expired and upcoming batches, earliest expiry first.</p></div>
+                <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="bg-[#F3F5F9] text-[#64748B]"><tr><th className="text-left px-4 py-2">Medicine</th><th className="text-left px-3 py-2">Batch</th><th className="text-left px-3 py-2">Expiry</th><th className="text-right px-3 py-2">Qty (base)</th><th className="text-right px-4 py-2">Cost value</th></tr></thead><tbody className="divide-y divide-[#E2E8F0]">{report.expiryBatches.map((b,i)=><tr key={b.batch_number+'-'+i}><td className="px-4 py-2 font-semibold">{b.medicine_name}</td><td className="px-3 py-2 font-mono">{b.batch_number}</td><td className={`px-3 py-2 font-mono ${b.expiry_date < getBusinessDateString() ? 'text-red-600 font-bold' : 'text-amber-700'}`}>{b.expiry_date}</td><td className="px-3 py-2 text-right font-mono">{b.qty_base}</td><td className="px-4 py-2 text-right font-mono">{formatPkr(b.value_paisas)}</td></tr>)}{report.expiryBatches.length===0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-[#64748B]">No expired or near-expiry stock.</td></tr>}</tbody></table></div>
+              </section>
+            </div>
+          )}
+
+          {report && reportTab === 'ACCOUNTS' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Customer receivables · all outstanding</div><div className="text-2xl font-bold mt-1">{formatPkr(report.financialPosition.receivables)}</div></div>
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Supplier payables · all outstanding</div><div className="text-2xl font-bold mt-1">{formatPkr(report.financialPosition.payables)}</div></div>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {[{title:'Customers who owe the most',rows:report.customerBalances},{title:'Suppliers with highest balances',rows:report.supplierBalances}].map(group=><section key={group.title} className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden"><div className="px-4 py-3 border-b border-[#E2E8F0]"><h3 className="text-sm font-bold">{group.title}</h3><p className="text-xs text-[#64748B]">Current balances, not limited to selected report dates.</p></div><table className="w-full text-xs"><thead className="bg-[#F3F5F9] text-[#64748B]"><tr><th className="text-left px-4 py-2">Name</th><th className="text-left px-3 py-2">Phone</th><th className="text-right px-4 py-2">Balance</th></tr></thead><tbody className="divide-y divide-[#E2E8F0]">{group.rows.map(row=><tr key={row.id}><td className="px-4 py-2 font-semibold">{row.name}</td><td className="px-3 py-2">{row.phone||'—'}</td><td className="px-4 py-2 text-right font-mono font-semibold">{formatPkr(row.balance_paisas)}</td></tr>)}{group.rows.length===0&&<tr><td colSpan={3} className="px-4 py-5 text-center text-[#64748B]">No outstanding balances.</td></tr>}</tbody></table></section>)}
+              </div>
+            </div>
+          )}
+
+          {report && reportTab === 'TAX' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Sales tax recorded</div><div className="text-xl font-bold mt-1">{formatPkr(report.taxSummary.sales_tax_paisas)}</div></div>
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Purchase tax recorded</div><div className="text-xl font-bold mt-1">{formatPkr(report.taxSummary.purchase_tax_paisas)}</div></div>
+                <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Cash in hand · current</div><div className="text-xl font-bold mt-1">{formatPkr(report.financialPosition.cash_in_hand)}</div></div>
+              </div>
+              <section className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden"><div className="px-4 py-3 border-b border-[#E2E8F0]"><h3 className="text-sm font-bold">Cashbook movement in selected period</h3><p className="text-xs text-[#64748B]">Cashbook entries grouped by direction and payment method.</p></div><table className="w-full text-xs"><thead className="bg-[#F3F5F9] text-[#64748B]"><tr><th className="text-left px-4 py-2">Direction</th><th className="text-left px-3 py-2">Method</th><th className="text-right px-3 py-2">Entries</th><th className="text-right px-4 py-2">Amount</th></tr></thead><tbody className="divide-y divide-[#E2E8F0]">{report.cashFlow.map((row,i)=><tr key={row.direction+'-'+row.payment_method+'-'+i}><td className="px-4 py-2 font-semibold">{row.direction==='IN'?'Money in':'Money out'}</td><td className="px-3 py-2">{row.payment_method}</td><td className="px-3 py-2 text-right">{row.entries}</td><td className="px-4 py-2 text-right font-mono">{formatPkr(row.total_paisas)}</td></tr>)}</tbody></table></section>
+            </div>
           )}
 
           {report && reportTab === 'VELOCITY' && (
