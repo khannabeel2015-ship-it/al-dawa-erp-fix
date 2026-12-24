@@ -485,6 +485,15 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
           {report && reportTab === 'SUMMARY' && (
             <>
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+                {[['Cash in hand', report.financialPosition.cash_in_hand], ['Customer receivables', report.financialPosition.receivables], ['Supplier payables', report.financialPosition.payables], ['Stock value at cost', report.financialPosition.stock_value]].map(([label, value]) => (
+                  <div key={String(label)} className="bg-white border border-[#E2E8F0] rounded-lg p-4">
+                    <div className="text-xs text-[#64748B]">{label}</div>
+                    <div className="text-lg font-bold font-mono tabular-nums mt-1">{formatPkr(Number(value))}</div>
+                    <div className="text-[10px] text-[#94A3B8] mt-1">{String(label).includes('Cash') || String(label).includes('receivables') || String(label).includes('payables') ? 'Current outstanding position' : 'Unexpired on-hand stock at recorded batch cost'}</div>
+                  </div>
+                ))}
+              </div>
               <div className="bg-white border border-[#E2E8F0] rounded-lg p-5">
                 <h3 className="text-sm font-bold text-[#172B4D] mb-3">Profit &amp; Loss Statement ({fromDate} to {toDate})</h3>
                 <div className="grid grid-cols-2 md:grid-cols-6 gap-4 text-xs">
