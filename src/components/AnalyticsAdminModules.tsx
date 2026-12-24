@@ -50,7 +50,7 @@ interface ReportPayload {
 }
 
 export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSettingsUpdated }: AnalyticsAdminModulesProps) {
-  const [reportTab, setReportTab] = useState<'SUMMARY' | 'VELOCITY' | 'TRENDS' | 'INVENTORY' | 'ACCOUNTS' | 'TAX'>('SUMMARY');
+  const [reportTab, setReportTab] = useState<'SUMMARY' | 'VELOCITY' | 'TRENDS' | 'INVENTORY' | 'ACCOUNTS' | 'TAX' | 'CATEGORY'>('SUMMARY');
   const [userTab, setUserTab] = useState<'USERS' | 'AUDIT'>('USERS');
 
   const [periodPreset, setPeriodPreset] = useState<'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom'>('monthly');
@@ -86,7 +86,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
 
   useEffect(() => {
     if (mode === 'reports') {
-      setReportTab((['VELOCITY', 'TRENDS', 'INVENTORY', 'ACCOUNTS', 'TAX'].includes(initialSubTab || '') ? initialSubTab : 'SUMMARY') as typeof reportTab);
+      setReportTab((['VELOCITY', 'TRENDS', 'INVENTORY', 'ACCOUNTS', 'TAX', 'CATEGORY'].includes(initialSubTab || '') ? initialSubTab : 'SUMMARY') as typeof reportTab);
     } else if (mode === 'users') {
       setUserTab(initialSubTab === 'AUDIT' ? 'AUDIT' : 'USERS');
     }
@@ -364,6 +364,9 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
   const netCogsPaisas = (report?.salesSummary.cogs || 0) - (report?.returnsSummary.reversed_cogs || 0);
   const grossProfitPaisas = netSalesPaisas - netCogsPaisas;
   const netProfitPaisas = grossProfitPaisas - totalExpensesPaisas;
+  const totalBills = report?.salesTrend.reduce((sum, row) => sum + row.bills, 0) || 0;
+  const averageBillPaisas = totalBills > 0 ? Math.round((report?.salesSummary.net_billed || 0) / totalBills) : 0;
+  const grossMarginPercent = netSalesPaisas > 0 ? (grossProfitPaisas / netSalesPaisas) * 100 : 0;
 
   return (
     <div className="space-y-4">
@@ -396,6 +399,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                 ['INVENTORY', 'Inventory & Expiry'],
                 ['ACCOUNTS', 'Receivables & Payables'],
                 ['TAX', 'Tax & Cash Flow'],
+                ['CATEGORY', 'Category & Expenses'],
               ] as const).map(([key, label]) => (
                 <button key={key} type="button" onClick={() => setReportTab(key)}
                   className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
@@ -491,6 +495,19 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                     <div className="text-xs text-[#64748B]">{label}</div>
                     <div className="text-lg font-bold font-mono tabular-nums mt-1">{formatPkr(Number(value))}</div>
                     <div className="text-[10px] text-[#94A3B8] mt-1">{String(label).includes('Cash') || String(label).includes('receivables') || String(label).includes('payables') ? 'Current outstanding position' : 'Unexpired on-hand stock at recorded batch cost'}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {[
+                  ['Bills completed', totalBills.toLocaleString()],
+                  ['Average bill value', formatPkr(averageBillPaisas)],
+                  ['Gross margin', `${grossMarginPercent.toFixed(1)}%`],
+                  ['Purchases paid', formatPkr(report.purchasesSummary.paid_paisas)],
+                ].map(([label, value]) => (
+                  <div key={label} className="bg-white border border-[#E2E8F0] rounded-lg p-3">
+                    <div className="text-[11px] text-[#64748B]">{label}</div>
+                    <div className="text-lg font-bold text-[#172B4D] mt-1 tabular-nums">{value}</div>
                   </div>
                 ))}
               </div>
@@ -659,6 +676,52 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
                 <div className="bg-white border border-[#E2E8F0] rounded-lg p-4"><div className="text-xs text-[#64748B]">Cash in hand · current</div><div className="text-xl font-bold mt-1">{formatPkr(report.financialPosition.cash_in_hand)}</div></div>
               </div>
               <section className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden"><div className="px-4 py-3 border-b border-[#E2E8F0]"><h3 className="text-sm font-bold">Cashbook movement in selected period</h3><p className="text-xs text-[#64748B]">Cashbook entries grouped by direction and payment method.</p></div><table className="w-full text-xs"><thead className="bg-[#F3F5F9] text-[#64748B]"><tr><th className="text-left px-4 py-2">Direction</th><th className="text-left px-3 py-2">Method</th><th className="text-right px-3 py-2">Entries</th><th className="text-right px-4 py-2">Amount</th></tr></thead><tbody className="divide-y divide-[#E2E8F0]">{report.cashFlow.map((row,i)=><tr key={row.direction+'-'+row.payment_method+'-'+i}><td className="px-4 py-2 font-semibold">{row.direction==='IN'?'Money in':'Money out'}</td><td className="px-3 py-2">{row.payment_method}</td><td className="px-3 py-2 text-right">{row.entries}</td><td className="px-4 py-2 text-right font-mono">{formatPkr(row.total_paisas)}</td></tr>)}</tbody></table></section>
+            </div>
+          )}
+
+          {report && reportTab === 'CATEGORY' && (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <section className="bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#172B4D]">Sales by medicine category</h3>
+                  <p className="text-xs text-[#64748B]">Net line revenue recorded during the selected date range.</p>
+                </div>
+                {report.categorySales.length === 0 ? <p className="text-xs text-[#64748B] py-6 text-center">No category sales in this period.</p> : report.categorySales.map((row) => {
+                  const max = Math.max(1, ...report.categorySales.map((item) => item.revenue_paisas));
+                  return (
+                    <div key={row.category} className="space-y-1">
+                      <div className="flex justify-between gap-3 text-xs"><span className="font-semibold text-[#334155]">{row.category}</span><strong className="font-mono">{formatPkr(row.revenue_paisas)}</strong></div>
+                      <div className="h-2.5 rounded bg-[#F1F5F9] overflow-hidden"><div className="h-full rounded bg-[#3978D5]" style={{ width: `${Math.max(1, row.revenue_paisas / max * 100)}%` }} /></div>
+                    </div>
+                  );
+                })}
+              </section>
+              <section className="bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#172B4D]">Expenses by category</h3>
+                  <p className="text-xs text-[#64748B]">Operating expenses recorded during the selected date range.</p>
+                </div>
+                {report.expensesByCategory.length === 0 ? <p className="text-xs text-[#64748B] py-6 text-center">No expenses in this period.</p> : report.expensesByCategory.map((row) => {
+                  const max = Math.max(1, ...report.expensesByCategory.map((item) => item.total_paisas));
+                  return (
+                    <div key={row.category} className="space-y-1">
+                      <div className="flex justify-between gap-3 text-xs"><span className="font-semibold text-[#334155]">{row.category}</span><strong className="font-mono">{formatPkr(row.total_paisas)} · {row.count} entries</strong></div>
+                      <div className="h-2.5 rounded bg-[#F1F5F9] overflow-hidden"><div className="h-full rounded bg-[#D97706]" style={{ width: `${Math.max(1, row.total_paisas / max * 100)}%` }} /></div>
+                    </div>
+                  );
+                })}
+                <div className="border-t border-[#E2E8F0] pt-3 flex justify-between text-sm"><strong>Total expenses</strong><strong className="font-mono">{formatPkr(totalExpensesPaisas)}</strong></div>
+              </section>
+              <section className="xl:col-span-2 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#E2E8F0]"><h3 className="text-sm font-bold text-[#172B4D]">Category revenue detail</h3></div>
+                <table className="w-full text-xs">
+                  <thead className="bg-[#F3F5F9] text-[#64748B]"><tr><th className="text-left px-4 py-2">Category</th><th className="text-right px-4 py-2">Revenue</th><th className="text-right px-4 py-2">Share of category sales</th></tr></thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {report.categorySales.map((row) => <tr key={row.category}><td className="px-4 py-2 font-semibold">{row.category}</td><td className="px-4 py-2 text-right font-mono">{formatPkr(row.revenue_paisas)}</td><td className="px-4 py-2 text-right font-mono">{report.categorySales.reduce((sum, item) => sum + item.revenue_paisas, 0) > 0 ? `${(row.revenue_paisas / report.categorySales.reduce((sum, item) => sum + item.revenue_paisas, 0) * 100).toFixed(1)}%` : '0.0%'}</td></tr>)}
+                    {report.categorySales.length === 0 && <tr><td colSpan={3} className="px-4 py-5 text-center text-[#64748B]">No category data.</td></tr>}
+                  </tbody>
+                </table>
+              </section>
             </div>
           )}
 
