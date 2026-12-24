@@ -3175,7 +3175,7 @@ export function createApiRouter(): express.Router {
     let running = 0;
     const entries = rows.map((r) => {
       const amt = Number(r.amount_paisas);
-      if (String(r.created_at) >= effectiveFrom && String(r.payment_method) === 'CASH') {
+      if (String(r.payment_method) !== 'CASH' || String(r.created_at) >= effectiveFrom) {
         running += r.direction === 'IN' ? amt : -amt;
       }
       return {
