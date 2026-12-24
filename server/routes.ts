@@ -3081,9 +3081,88 @@ export function createApiRouter(): express.Router {
     res.json({ ok: true });
   });
 
+  router.get('/cashbook/balance-control', (req: AuthedRequest, res: Response) => {
+    const db = getDb();
+    const control = db.prepare('SELECT * FROM cash_balance_control WHERE id = 1').get() as Record<string, unknown> | undefined;
+    const effectiveFrom = String(control?.effective_from || '1970-01-01T00:00:00.000Z');
+    const movements = db.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END),0) AS net
+       FROM cashbook WHERE payment_method='CASH' AND created_at >= ?`
+    ).get(effectiveFrom) as { net: number };
+    res.json({
+      currentCashPaisas: Number(movements.net || 0),
+      resetAt: control?.reset_at == null ? null : String(control.reset_at),
+      openingBalanceSetAt: control?.opening_balance_set_at == null ? null : String(control.opening_balance_set_at),
+    });
+  });
+
+  router.post('/cashbook/balance-reset', (req: AuthedRequest, res: Response) => {
+    if (req.user?.roleName !== 'Administrator') {
+      res.status(403).json({ error: 'Only an Administrator can reset Cash in Hand.' });
+      return;
+    }
+    try {
+      runInTransaction((tx) => {
+        const control = tx.prepare('SELECT reset_at FROM cash_balance_control WHERE id = 1').get() as { reset_at: string | null } | undefined;
+        if (!control) throw new Error('Cash balance control is not initialized. Restart the app and try again.');
+        if (control.reset_at) throw new Error('The one-time CIH reset has already been used.');
+        const openSession = tx.prepare("SELECT id FROM daily_sessions WHERE status = 'OPEN' LIMIT 1").get();
+        if (openSession) throw new Error('Close the currently open business day before resetting CIH.');
+        const now = new Date().toISOString();
+        tx.prepare(
+          'UPDATE cash_balance_control SET effective_from = ?, reset_at = ?, reset_by = ? WHERE id = 1 AND reset_at IS NULL'
+        ).run(now, now, req.user!.id);
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'RESET_CASH_IN_HAND_BASELINE', 'cash_balance', '1',
+          'Administrator reset Cash in Hand baseline to Rs. 0.00. Previous cashbook entries were retained as historical records.');
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/cashbook/opening-balance', (req: AuthedRequest, res: Response) => {
+    if (req.user?.roleName !== 'Administrator') {
+      res.status(403).json({ error: 'Only an Administrator can enter the one-time opening cash balance.' });
+      return;
+    }
+    const amount = Number(req.body?.amountPaisas);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      res.status(400).json({ error: 'Enter an opening cash amount greater than zero.' });
+      return;
+    }
+    try {
+      runInTransaction((tx) => {
+        const control = tx.prepare('SELECT reset_at, opening_balance_set_at FROM cash_balance_control WHERE id = 1').get() as
+          { reset_at: string | null; opening_balance_set_at: string | null } | undefined;
+        if (!control?.reset_at) throw new Error('Reset CIH to zero first.');
+        if (control.opening_balance_set_at) throw new Error('The one-time opening cash balance has already been entered.');
+        const openSession = tx.prepare("SELECT id FROM daily_sessions WHERE status = 'OPEN' LIMIT 1").get();
+        if (openSession) throw new Error('Enter the opening cash balance before opening the business day.');
+        const now = new Date().toISOString();
+        const date = getBusinessDate();
+        const ref = genSeqRef('OPEN-CASH');
+        tx.prepare(
+          `INSERT INTO cashbook
+            (tx_ref, tx_date, tx_type, direction, amount_paisas, payment_method, reference_type, reference_id, description, user_id, created_at)
+           VALUES (?, ?, 'OPENING_BALANCE', 'IN', ?, 'CASH', 'OPENING_BALANCE', ?, 'One-time existing pharmacy opening cash balance', ?, ?)`
+        ).run(ref, date, amount, ref, req.user!.id, now);
+        tx.prepare('UPDATE cash_balance_control SET opening_balance_set_at = ?, opening_balance_set_by = ? WHERE id = 1 AND opening_balance_set_at IS NULL')
+          .run(now, req.user!.id);
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'SET_ONE_TIME_OPENING_CASH_BALANCE', 'cash_balance', '1',
+          `Entered one-time opening cash balance Rs. ${(amount / 100).toFixed(2)} (${ref}).`);
+      });
+      res.status(201).json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   router.get('/cashbook', (req: AuthedRequest, res: Response) => {
     const db = getDb();
     const method = String(req.query.method || '');
+    const control = db.prepare('SELECT effective_from FROM cash_balance_control WHERE id = 1').get() as { effective_from: string } | undefined;
+    const effectiveFrom = String(control?.effective_from || '1970-01-01T00:00:00.000Z');
     const rows = db
       .prepare(
         `SELECT cb.*, COALESCE(u.full_name, 'System') as created_by
@@ -3096,7 +3175,9 @@ export function createApiRouter(): express.Router {
     let running = 0;
     const entries = rows.map((r) => {
       const amt = Number(r.amount_paisas);
-      running += r.direction === 'IN' ? amt : -amt;
+      if (String(r.payment_method) !== 'CASH' || String(r.created_at) >= effectiveFrom) {
+        running += r.direction === 'IN' ? amt : -amt;
+      }
       return {
         id: Number(r.id),
         txRef: String(r.tx_ref),
@@ -3219,7 +3300,10 @@ export function createApiRouter(): express.Router {
     const today = getBusinessDate();
     const financialPosition = db.prepare(`
       SELECT
-        (SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END),0) FROM cashbook WHERE payment_method='CASH') AS cash_in_hand,
+        (SELECT COALESCE(SUM(CASE WHEN cb.direction='IN' THEN cb.amount_paisas ELSE -cb.amount_paisas END),0)
+           FROM cashbook cb
+           WHERE cb.payment_method='CASH'
+             AND cb.created_at >= COALESCE((SELECT effective_from FROM cash_balance_control WHERE id=1), '1970-01-01T00:00:00.000Z')) AS cash_in_hand,
         (SELECT COALESCE(SUM(c.opening_balance_paisas + COALESCE(tx.net_delta,0)),0)
          FROM customers c LEFT JOIN (
            SELECT customer_id, SUM(debit_paisas-credit_paisas) AS net_delta

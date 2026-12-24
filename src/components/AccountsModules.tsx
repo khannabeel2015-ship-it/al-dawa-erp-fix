@@ -6,11 +6,12 @@ import type { CashbookEntry, Customer, Expense, LedgerTransaction, Supplier } fr
 interface AccountsModulesProps {
   mode: 'customers' | 'suppliers' | 'expenses' | 'cashbook';
   initialSubTab?: string;
+  isAdmin?: boolean;
 }
 
 const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Salaries', 'Internet', 'Maintenance', 'Transportation', 'Miscellaneous'];
 
-export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
+export function AccountsModules({ mode, initialSubTab, isAdmin = false }: AccountsModulesProps) {
   const [custTab, setCustTab] = useState<'LIST' | 'LEDGER' | 'PAYMENT'>('LIST');
   const [suppTab, setSuppTab] = useState<'LIST' | 'LEDGER' | 'PAYMENT'>('LIST');
 
@@ -18,6 +19,9 @@ export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [cashbook, setCashbook] = useState<CashbookEntry[]>([]);
+  const [cashControl, setCashControl] = useState<{ currentCashPaisas: number; resetAt: string | null; openingBalanceSetAt: string | null } | null>(null);
+  const [openingCashAmount, setOpeningCashAmount] = useState('');
+  const [cashControlBusy, setCashControlBusy] = useState(false);
   const [custLedger, setCustLedger] = useState<LedgerTransaction[]>([]);
   const [suppLedger, setSuppLedger] = useState<LedgerTransaction[]>([]);
 
@@ -57,6 +61,31 @@ export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
     notes: '',
   });
 
+  const resetCashInHand = async () => {
+    if (!window.confirm('Reset Cash in Hand to Rs. 0.00? Existing cashbook entries will be kept as historical records. This can be done only once.')) return;
+    setCashControlBusy(true); setErr(''); setMsg('');
+    try {
+      await apiFetch('/api/cashbook/balance-reset', { method: 'POST', body: JSON.stringify({}) });
+      setMsg('Cash in Hand baseline has been reset to Rs. 0.00. Your old records are preserved.');
+      await loadAll();
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reset Cash in Hand.'); }
+    finally { setCashControlBusy(false); }
+  };
+
+  const saveOpeningCash = async () => {
+    const amount = Number(openingCashAmount);
+    if (!Number.isFinite(amount) || amount <= 0) { setErr('Enter the actual cash counted in the drawer.'); return; }
+    if (!window.confirm(`Save Rs. ${amount.toFixed(2)} as the one-time existing pharmacy opening cash balance?`)) return;
+    setCashControlBusy(true); setErr(''); setMsg('');
+    try {
+      await apiFetch('/api/cashbook/opening-balance', { method: 'POST', body: JSON.stringify({ amountPaisas: toPaisas(amount) }) });
+      setOpeningCashAmount('');
+      setMsg('One-time opening cash balance saved. Cash in Hand has been updated.');
+      await loadAll();
+    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not save opening cash balance.'); }
+    finally { setCashControlBusy(false); }
+  };
+
   const searchRef = useRef<HTMLInputElement>(null);
 
   const loadAll = async () => {
@@ -70,6 +99,10 @@ export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
     setSuppliers(supps);
     setExpenses(exps);
     setCashbook(cb);
+    if (mode === 'cashbook') {
+      const control = await apiFetch<{ currentCashPaisas: number; resetAt: string | null; openingBalanceSetAt: string | null }>('/api/cashbook/balance-control');
+      setCashControl(control);
+    }
 
     const namedCusts = custs.filter((c) => !c.isWalkIn);
     const activeCustId = selectedCustId || (namedCusts[0] ? String(namedCusts[0].id) : '');
@@ -997,6 +1030,38 @@ export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
       )}
 
       {mode === 'cashbook' && (
+        <>
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-4 mb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-[#172B4D]">Cash in Hand Setup</h2>
+              <p className="text-xs text-[#64748B] mt-1">Current CIH: <strong>{cashControl ? formatPkr(cashControl.currentCashPaisas) : 'Loading…'}</strong></p>
+              <p className="text-xs text-[#64748B] mt-1">This setup keeps old cashbook transactions; it does not delete sales, purchases, or accounts.</p>
+            </div>
+            {isAdmin && !cashControl?.resetAt && (
+              <button type="button" disabled={cashControlBusy || !cashControl} onClick={() => void resetCashInHand()} className="px-3 py-2 rounded bg-[#B45309] text-white text-xs font-semibold disabled:opacity-50">
+                {cashControlBusy ? 'Please wait…' : 'Reset CIH to Rs. 0'}
+              </button>
+            )}
+          </div>
+          {isAdmin && cashControl?.resetAt && !cashControl.openingBalanceSetAt && (
+            <div className="mt-4 border-t border-[#E2E8F0] pt-3">
+              <h3 className="text-xs font-bold text-[#172B4D]">One-time Opening Cash Balance</h3>
+              <p className="text-xs text-[#64748B] mt-1">After counting the real cash in your drawer, enter it here once. Do this before opening the next business day.</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <input type="number" min="0.01" step="0.01" value={openingCashAmount} onChange={(e) => setOpeningCashAmount(e.target.value)} placeholder="Actual cash in drawer (PKR)" className="w-64 px-3 py-2 border border-[#E2E8F0] rounded text-sm font-mono" />
+                <button type="button" disabled={cashControlBusy || !openingCashAmount} onClick={() => void saveOpeningCash()} className="px-4 py-2 rounded bg-[#3978D5] text-white text-xs font-semibold disabled:opacity-50">
+                  {cashControlBusy ? 'Saving…' : 'Save Opening Cash'}
+                </button>
+              </div>
+            </div>
+          )}
+          {cashControl?.openingBalanceSetAt && (
+            <p className="mt-3 text-xs text-emerald-700 font-semibold">One-time opening cash balance has already been entered. It cannot be entered again.</p>
+          )}
+          {msg && <p className="mt-3 text-xs text-emerald-700">{msg}</p>}
+          {err && <p className="mt-3 text-xs text-red-700">{err}</p>}
+        </div>
         <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
           <div className="px-4 py-3 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1074,6 +1139,7 @@ export function AccountsModules({ mode, initialSubTab }: AccountsModulesProps) {
             </table>
           </div>
         </div>
+        </>
       )}
 
       {showCustModal && (
