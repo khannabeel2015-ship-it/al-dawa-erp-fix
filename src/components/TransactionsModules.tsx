@@ -225,7 +225,9 @@ export function TransactionsModules({
       if (!prBatchId && bats.length > 0) setPrBatchId(String(bats[0].id));
       if (purItems.length === 0 && meds.length > 0) {
         const unit = getEnabledUnits(meds[0]).slice(-1)[0];
-        setPurItems([{ ...createPurchaseEntryItem(meds[0], unit), qty: '5' }]);
+        const initialItem = { ...createPurchaseEntryItem(meds[0], unit), qty: '5' };
+        setPurItems([initialItem]);
+        selectPurchaseMedicine(0, meds[0], initialItem);
       }
       return;
     }
@@ -1084,7 +1086,12 @@ export function TransactionsModules({
                     onClick={() =>
                       {
                         const med = medicines[0];
-                        if (med) setPurItems((current) => [...current, createPurchaseEntryItem(med, getEnabledUnits(med).slice(-1)[0])]);
+                        if (med) {
+                          const newItem = createPurchaseEntryItem(med, getEnabledUnits(med).slice(-1)[0]);
+                          const newIndex = purItems.length;
+                          setPurItems((current) => [...current, newItem]);
+                          selectPurchaseMedicine(newIndex, med, newItem);
+                        }
                       }
                     }
                     className="text-[#3978D5] font-semibold cursor-pointer"
