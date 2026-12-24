@@ -1357,6 +1357,51 @@ export function createApiRouter(): express.Router {
     res.json({ ok: true, expectedCashPaisas: result.expected, actualCashPaisas: actual, differencePaisas: result.difference });
   });
 
+  router.put('/daily-sessions/:id/correction', (req: AuthedRequest, res: Response) => {
+    if (req.user?.roleName !== 'Administrator') {
+      res.status(403).json({ error: 'Only an Administrator can correct a closed daily report.' });
+      return;
+    }
+    const sessionId = Number(req.params.id);
+    const openingCash = Number(req.body?.openingCashPaisas);
+    const actualCash = Number(req.body?.actualCashPaisas);
+    const reason = String(req.body?.reason || '').trim();
+    if (!Number.isSafeInteger(sessionId) || sessionId <= 0 ||
+        !Number.isSafeInteger(openingCash) || openingCash < 0 ||
+        !Number.isSafeInteger(actualCash) || actualCash < 0 || reason.length < 5) {
+      res.status(400).json({ error: 'Enter valid opening cash, counted cash, and a correction reason (at least 5 characters).' });
+      return;
+    }
+    try {
+      const result = runInTransaction((tx) => {
+        const row = tx.prepare('SELECT * FROM daily_sessions WHERE id = ?').get(sessionId) as Record<string, unknown> | undefined;
+        if (!row || row.status !== 'CLOSED') throw new Error('Only an existing closed day can be corrected.');
+        const movements = tx.prepare(
+          `SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END),0) as net
+           FROM cashbook WHERE payment_method='CASH' AND created_at >= ?`
+        ).get(String(row.opened_at)) as { net: number };
+        const expected = openingCash + Number(movements.net || 0);
+        const difference = actualCash - expected;
+        const now = new Date().toISOString();
+        const previousNotes = String(row.closing_notes || '');
+        const auditNote = `ADMIN CORRECTION ${now}: opening Rs. ${(openingCash / 100).toFixed(2)}, counted Rs. ${(actualCash / 100).toFixed(2)}. Reason: ${reason}`;
+        const updated = tx.prepare(
+          `UPDATE daily_sessions
+           SET opening_cash_paisas=?, closing_expected_paisas=?, closing_actual_paisas=?,
+               closing_difference_paisas=?, closing_notes=?
+           WHERE id=? AND status='CLOSED'`
+        ).run(openingCash, expected, actualCash, difference, [previousNotes, auditNote].filter(Boolean).join('\n'), sessionId);
+        if (Number(updated.changes) !== 1) throw new Error('The closed report changed before correction. Refresh and try again.');
+        writeAuditLog(tx, req.user!.id, req.user!.username, 'CORRECT_CLOSED_DAILY_SESSION', 'daily_session', sessionId,
+          `Corrected ${String(row.business_date)}; opening Rs. ${(openingCash / 100).toFixed(2)}, expected Rs. ${(expected / 100).toFixed(2)}, counted Rs. ${(actualCash / 100).toFixed(2)}, difference Rs. ${(difference / 100).toFixed(2)}. Reason: ${reason}`);
+        return { expected, difference };
+      });
+      res.json({ ok: true, expectedCashPaisas: result.expected, actualCashPaisas: actualCash, differencePaisas: result.difference });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
   // --- POS SALE COMPLETION ---
   router.post('/sales', requirePerm('pos'), (req: AuthedRequest, res: Response) => {
     const body = req.body as {
