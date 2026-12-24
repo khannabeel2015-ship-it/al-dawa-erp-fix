@@ -1390,7 +1390,7 @@ export function createApiRouter(): express.Router {
            SET opening_cash_paisas=?, closing_expected_paisas=?, closing_actual_paisas=?,
                closing_difference_paisas=?, closing_notes=?
            WHERE id=? AND status='CLOSED'`
-        ).run(openingCash, expected, actualCash, difference, [previousNotes, auditNote].filter(Boolean).join('\\n'), sessionId);
+        ).run(openingCash, expected, actualCash, difference, [previousNotes, auditNote].filter(Boolean).join('\n'), sessionId);
         if (Number(updated.changes) !== 1) throw new Error('The closed report changed before correction. Refresh and try again.');
         writeAuditLog(tx, req.user!.id, req.user!.username, 'CORRECT_CLOSED_DAILY_SESSION', 'daily_session', sessionId,
           `Corrected ${String(row.business_date)}; opening Rs. ${(openingCash / 100).toFixed(2)}, expected Rs. ${(expected / 100).toFixed(2)}, counted Rs. ${(actualCash / 100).toFixed(2)}, difference Rs. ${(difference / 100).toFixed(2)}. Reason: ${reason}`);
