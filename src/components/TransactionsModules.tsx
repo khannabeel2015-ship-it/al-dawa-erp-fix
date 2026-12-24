@@ -36,7 +36,8 @@ function getPurchaseUnitCostRupees(medicine: Medicine, unit: SellingUnit): strin
 
 type PurchasePricingMode = 'AUTO' | 'MANUAL';
 interface LastPurchaseCost {
-  costPerBaseX100: number;
+  netPaidCostPerBaseX100: number;
+  effectiveStockCostPerBaseX100: number;
   purchaseDate: string;
   supplierName: string;
 }
@@ -160,7 +161,7 @@ export function TransactionsModules({
           const factor = item.unit === 'BOX'
             ? medicine.boxToStrip * medicine.stripToTablet
             : item.unit === 'STRIP' ? medicine.stripToTablet : 1;
-          const unitCostPaisas = Math.round(last.costPerBaseX100 * factor / 100);
+          const unitCostPaisas = Math.round(last.netPaidCostPerBaseX100 * factor / 100);
           return {
             ...item,
             lastPurchase: last,
@@ -1237,7 +1238,8 @@ export function TransactionsModules({
                       </div>
                       {it.lastPurchase && (
                         <div className="rounded-md border border-blue-100 bg-blue-50/70 px-3 py-2 text-[10px] text-[#334155] flex flex-wrap items-center gap-x-4 gap-y-1">
-                          <strong className="text-[#1D4ED8]">Last net purchase cost: {formatPkr(Math.round(it.lastPurchase.costPerBaseX100 * (it.unit === 'BOX' ? (med?.boxToStrip || 1) * (med?.stripToTablet || 1) : it.unit === 'STRIP' ? (med?.stripToTablet || 1) : 1) / 100))} / {med ? getUnitLabel(med, it.unit) : it.unit}</strong>
+                          <strong className="text-[#1D4ED8]">Last net paid price: {formatPkr(Math.round(it.lastPurchase.netPaidCostPerBaseX100 * (it.unit === 'BOX' ? (med?.boxToStrip || 1) * (med?.stripToTablet || 1) : it.unit === 'STRIP' ? (med?.stripToTablet || 1) : 1) / 100))} / {med ? getUnitLabel(med, it.unit) : it.unit}</strong>
+                          <span>Effective stock cost after previous bonus: {formatPkr(Math.round(it.lastPurchase.effectiveStockCostPerBaseX100 * (it.unit === 'BOX' ? (med?.boxToStrip || 1) * (med?.stripToTablet || 1) : it.unit === 'STRIP' ? (med?.stripToTablet || 1) : 1) / 100))} / {med ? getUnitLabel(med, it.unit) : it.unit}</span>
                           <span>Previous date: {it.lastPurchase.purchaseDate}</span>
                           <span>Supplier: {it.lastPurchase.supplierName}</span>
                           <span className="text-[#64748B]">Loaded as an editable manual net rate; switch to Auto to use current retail/TP discounts.</span>
