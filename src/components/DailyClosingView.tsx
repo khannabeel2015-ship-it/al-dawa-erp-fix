@@ -22,9 +22,9 @@ interface DailyStatus {
   cashSalesPaisas: number;
   creditSalesPaisas: number;
 }
-interface Props { mode: 'pos' | 'management'; children?: ReactNode; }
+interface Props { mode: 'pos' | 'management'; isAdmin?: boolean; children?: ReactNode; }
 
-export function DailyClosingView({ mode, children }: Props) {
+export function DailyClosingView({ mode, isAdmin = false, children }: Props) {
   const [data, setData] = useState<DailyStatus | null>(null);
   const [history, setHistory] = useState<DailySession[]>([]);
   const [opening, setOpening] = useState('');
@@ -32,6 +32,10 @@ export function DailyClosingView({ mode, children }: Props) {
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [correctionOpening, setCorrectionOpening] = useState('');
+  const [correctionCounted, setCorrectionCounted] = useState('');
+  const [correctionReason, setCorrectionReason] = useState('');
+  const [showCorrection, setShowCorrection] = useState(false);
 
   const refresh = useCallback(async () => {
     const current = await apiFetch<DailyStatus>('/api/daily-sessions/current');
@@ -65,6 +69,33 @@ export function DailyClosingView({ mode, children }: Props) {
       setCounted(''); setNotes('');
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not close the day.'); }
+    finally { setBusy(false); }
+  };
+
+  const submitCorrection = async () => {
+    if (!data?.session || data.session.status !== 'CLOSED') return;
+    const openingAmount = Number(correctionOpening);
+    const countedAmount = Number(correctionCounted);
+    if (!Number.isFinite(openingAmount) || openingAmount < 0 ||
+        !Number.isFinite(countedAmount) || countedAmount < 0 ||
+        correctionReason.trim().length < 5) {
+      setError('Enter valid opening cash, counted cash, and a reason of at least 5 characters.');
+      return;
+    }
+    setBusy(true); setError('');
+    try {
+      await apiFetch(`/api/daily-sessions/${data.session.id}/correction`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          openingCashPaisas: toPaisas(openingAmount),
+          actualCashPaisas: toPaisas(countedAmount),
+          reason: correctionReason.trim(),
+        }),
+      });
+      setShowCorrection(false);
+      setCorrectionReason('');
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not correct the closed report.'); }
     finally { setBusy(false); }
   };
 
@@ -117,6 +148,36 @@ export function DailyClosingView({ mode, children }: Props) {
             <p className="text-sm mt-2">Expected: {formatPkr(data.session.closingExpectedPaisas || 0)} · Counted: {formatPkr(data.session.closingActualPaisas || 0)}</p>
             <p className={`text-sm font-bold mt-1 ${(data.session.closingDifferencePaisas || 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>Difference: {formatPkr(data.session.closingDifferencePaisas || 0)} {(data.session.closingDifferencePaisas || 0) < 0 ? '(Short)' : (data.session.closingDifferencePaisas || 0) > 0 ? '(Extra)' : '(Matched)'}</p>
             <div className="mt-3 flex items-center gap-2 text-amber-700 text-xs"><AlertTriangle className="w-4 h-4" /> Sales are locked after closing. An Administrator must review any correction.</div>
+            {mode === 'management' && isAdmin && (
+              <div className="mt-4 border-t border-slate-200 pt-4">
+                {!showCorrection ? (
+                  <button type="button" onClick={() => {
+                    setCorrectionOpening(String((data.session!.openingCashPaisas / 100).toFixed(2)));
+                    setCorrectionCounted(String(((data.session!.closingActualPaisas ?? 0) / 100).toFixed(2)));
+                    setCorrectionReason('');
+                    setShowCorrection(true);
+                    setError('');
+                  }} className="px-4 py-2 rounded-lg border border-[#3978D5] text-[#245DAF] text-sm font-semibold">
+                    Administrator: Correct Closed Report
+                  </button>
+                ) : (
+                  <div className="max-w-xl space-y-3">
+                    <h3 className="text-sm font-bold text-[#172B4D]">Review and correct this closed day</h3>
+                    <p className="text-xs text-slate-600">Enter the genuine cash that was in the drawer at opening and the physically counted closing cash. This changes the report only; it does not create income or alter sales.</p>
+                    <label className="block text-xs font-semibold">Correct opening cash (PKR)</label>
+                    <input type="number" min="0" step="0.01" value={correctionOpening} onChange={(e) => setCorrectionOpening(e.target.value)} className="w-full max-w-sm px-3 py-2 border border-slate-300 rounded-lg font-mono" />
+                    <label className="block text-xs font-semibold">Actual closing cash counted (PKR)</label>
+                    <input type="number" min="0" step="0.01" value={correctionCounted} onChange={(e) => setCorrectionCounted(e.target.value)} className="w-full max-w-sm px-3 py-2 border border-slate-300 rounded-lg font-mono" />
+                    <label className="block text-xs font-semibold">Reason for correction (required)</label>
+                    <input value={correctionReason} onChange={(e) => setCorrectionReason(e.target.value)} placeholder="Explain why the original opening/count was incorrect" className="w-full max-w-xl px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                    <div className="flex gap-2">
+                      <button type="button" disabled={busy} onClick={() => void submitCorrection()} className="px-4 py-2 rounded-lg bg-[#3978D5] text-white text-sm font-semibold disabled:opacity-50">{busy ? 'Saving…' : 'Save Audited Correction'}</button>
+                      <button type="button" disabled={busy} onClick={() => setShowCorrection(false)} className="px-4 py-2 rounded-lg border border-slate-300 text-sm">Cancel</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
