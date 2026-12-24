@@ -2047,6 +2047,39 @@ export function createApiRouter(): express.Router {
   });
 
   // --- PURCHASES & PURCHASE RETURNS ---
+  // Return the latest effective stock cost for a medicine, after line discounts and bonus units.
+  router.get('/purchases/last-cost/:medicineId', requirePerm('purchases'), (req: AuthedRequest, res: Response) => {
+    const medicineId = Number(req.params.medicineId);
+    if (!Number.isSafeInteger(medicineId) || medicineId <= 0) {
+      res.status(400).json({ error: 'A valid medicine is required.' });
+      return;
+    }
+    const row = getDb().prepare(`
+      SELECT pi.qty, pi.qty_base, pi.unit_cost_paisas, pi.discount_paisas,
+             p.purchase_date, s.name AS supplier_name
+      FROM purchase_items pi
+      JOIN purchases p ON p.id = pi.purchase_id
+      JOIN suppliers s ON s.id = p.supplier_id
+      WHERE pi.medicine_id = ?
+      ORDER BY p.purchase_date DESC, p.id DESC, pi.id DESC
+      LIMIT 1
+    `).get(medicineId) as {
+      qty: number; qty_base: number; unit_cost_paisas: number; discount_paisas: number;
+      purchase_date: string; supplier_name: string;
+    } | undefined;
+    if (!row || Number(row.qty_base) <= 0) {
+      res.json(null);
+      return;
+    }
+    const netLineCostPaisas = Math.max(0, Number(row.qty) * Number(row.unit_cost_paisas) - Number(row.discount_paisas));
+    const costPerBaseX100 = Math.round((netLineCostPaisas * 100) / Number(row.qty_base));
+    res.json({
+      costPerBaseX100,
+      purchaseDate: String(row.purchase_date),
+      supplierName: String(row.supplier_name),
+    });
+  });
+
   router.get('/purchases', (_req: AuthedRequest, res: Response) => {
     const db = getDb();
     const rows = db
