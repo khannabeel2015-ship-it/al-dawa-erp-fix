@@ -1218,7 +1218,7 @@ export function TransactionsModules({
                               if (med) {
                                 const defaults = createPurchaseEntryItem(med, unit);
                                 const factor = unit === 'BOX' ? med.boxToStrip * med.stripToTablet : unit === 'STRIP' ? med.stripToTablet : 1;
-                                const lastCost = it.lastPurchase ? (Math.round(it.lastPurchase.costPerBaseX100 * factor / 100) / 100).toFixed(2) : defaults.manualCostRupees;
+                                const lastCost = it.lastPurchase ? (Math.round(it.lastPurchase.netPaidCostPerBaseX100 * factor / 100) / 100).toFixed(2) : defaults.manualCostRupees;
                                 updatePurchaseItem(idx, {
                                   unit,
                                   tpRupees: defaults.tpRupees,
