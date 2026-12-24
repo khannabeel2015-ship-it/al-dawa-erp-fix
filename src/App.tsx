@@ -447,7 +447,7 @@ export default function App() {
             </DailyClosingView>
           )}
 
-          {activeNav === 'daily-closing' && <DailyClosingView mode="management" />}
+          {activeNav === 'daily-closing' && <DailyClosingView mode="management" isAdmin={user.roleName === 'Administrator'} />}
 
           {(activeNav === 'medicines' || activeNav === 'stock') && (
             <InventoryModules
