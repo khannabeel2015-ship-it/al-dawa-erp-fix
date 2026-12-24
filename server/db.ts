@@ -1295,6 +1295,23 @@ const MIGRATIONS: Migration[] = [
       UPDATE purchases SET advance_tax_236h_paisas = tax_paisas WHERE tax_paisas > 0;
     `,
   },
+  {
+    version: 12,
+    name: 'audited_cash_in_hand_reset_and_one_time_opening_balance',
+    sql: `
+      CREATE TABLE IF NOT EXISTS cash_balance_control (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        effective_from TEXT NOT NULL,
+        reset_at TEXT,
+        reset_by INTEGER NOT NULL DEFAULT 0,
+        opening_balance_set_at TEXT,
+        opening_balance_set_by INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT OR IGNORE INTO cash_balance_control
+        (id, effective_from, reset_at, reset_by, opening_balance_set_at, opening_balance_set_by)
+      VALUES (1, '1970-01-01T00:00:00.000Z', NULL, 0, NULL, 0);
+    `,
+  },
 ];
 
 export function runMigrations(db: DbLike): void {
