@@ -404,7 +404,7 @@ export function AnalyticsAdminModules({ mode, initialSubTab, settings, onSetting
               ))}
               <button
                 type="button"
-                onClick={() => setReportTab('VELOCITY')
+                onClick={() => setReportTab('VELOCITY')}
                 className={`px-3.5 py-1.5 text-xs font-semibold rounded cursor-pointer ${
                   reportTab === 'VELOCITY' ? 'bg-[#172B4D] text-white' : 'text-[#64748B] hover:text-[#172B4D] hover:bg-[#F3F5F9]'
                 }`}
