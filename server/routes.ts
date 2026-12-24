@@ -3167,6 +3167,92 @@ export function createApiRouter(): express.Router {
       )
       .get(from, to) as Record<string, number>;
 
+    const today = getBusinessDate();
+    const financialPosition = db.prepare(`
+      SELECT
+        (SELECT COALESCE(SUM(CASE WHEN direction='IN' THEN amount_paisas ELSE -amount_paisas END),0) FROM cashbook WHERE payment_method='CASH') AS cash_in_hand,
+        (SELECT COALESCE(SUM(c.opening_balance_paisas + COALESCE(tx.net_delta,0)),0)
+         FROM customers c LEFT JOIN (
+           SELECT customer_id, SUM(debit_paisas-credit_paisas) AS net_delta
+           FROM customer_transactions WHERE tx_type != 'OPENING' GROUP BY customer_id
+         ) tx ON tx.customer_id=c.id) AS receivables,
+        (SELECT COALESCE(SUM(s.opening_payable_paisas + COALESCE(tx.net_delta,0)),0)
+         FROM suppliers s LEFT JOIN (
+           SELECT supplier_id, SUM(credit_paisas-debit_paisas) AS net_delta
+           FROM supplier_transactions WHERE tx_type != 'OPENING' GROUP BY supplier_id
+         ) tx ON tx.supplier_id=s.id) AS payables,
+        (SELECT COALESCE(SUM(ROUND(b.qty_base*b.cost_per_base_x100/100.0)),0)
+         FROM medicine_batches b WHERE b.status='ACTIVE' AND b.qty_base>0 AND b.expiry_date>=?) AS stock_value
+    `).get(today) as Record<string, number>;
+
+    const stockHealth = db.prepare(`
+      SELECT
+        SUM(CASE WHEN stock_qty<=0 THEN 1 ELSE 0 END) AS out_of_stock,
+        SUM(CASE WHEN stock_qty>0 AND stock_qty<=min_stock_base THEN 1 ELSE 0 END) AS low_stock,
+        SUM(CASE WHEN stock_qty>min_stock_base THEN 1 ELSE 0 END) AS healthy_stock
+      FROM (
+        SELECT m.id, m.min_stock_base,
+          COALESCE(SUM(CASE WHEN b.status='ACTIVE' AND b.expiry_date>=? THEN b.qty_base ELSE 0 END),0) AS stock_qty
+        FROM medicines m LEFT JOIN medicine_batches b ON b.medicine_id=m.id
+        WHERE m.status='ACTIVE' GROUP BY m.id
+      )
+    `).get(today) as Record<string, number>;
+
+    const expirySummary = db.prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN qty_base>0 AND expiry_date<? THEN 1 ELSE 0 END),0) AS expired_batches,
+        COALESCE(SUM(CASE WHEN qty_base>0 AND expiry_date>=? AND expiry_date<=? THEN 1 ELSE 0 END),0) AS expiring_batches
+      FROM medicine_batches WHERE status IN ('ACTIVE','EXPIRED')
+    `).get(today, today, shiftBusinessDate(today, 60)) as Record<string, number>;
+
+    const expiryBatches = db.prepare(`
+      SELECT m.name AS medicine_name, b.batch_number, b.expiry_date, b.qty_base,
+        ROUND(b.qty_base*b.cost_per_base_x100/100.0) AS value_paisas
+      FROM medicine_batches b JOIN medicines m ON m.id=b.medicine_id
+      WHERE b.qty_base>0 AND b.status IN ('ACTIVE','EXPIRED') AND b.expiry_date<=?
+      ORDER BY b.expiry_date ASC LIMIT 20
+    `).all(shiftBusinessDate(today, 60));
+
+    const customerBalances = db.prepare(`
+      SELECT c.id, c.name, c.phone,
+        c.opening_balance_paisas + COALESCE(tx.net_delta,0) AS balance_paisas
+      FROM customers c LEFT JOIN (
+        SELECT customer_id, SUM(debit_paisas-credit_paisas) AS net_delta
+        FROM customer_transactions WHERE tx_type!='OPENING' GROUP BY customer_id
+      ) tx ON tx.customer_id=c.id
+      WHERE c.opening_balance_paisas + COALESCE(tx.net_delta,0)>0
+      ORDER BY balance_paisas DESC LIMIT 15
+    `).all();
+
+    const supplierBalances = db.prepare(`
+      SELECT s.id, s.name, s.phone,
+        s.opening_payable_paisas + COALESCE(tx.net_delta,0) AS balance_paisas
+      FROM suppliers s LEFT JOIN (
+        SELECT supplier_id, SUM(credit_paisas-debit_paisas) AS net_delta
+        FROM supplier_transactions WHERE tx_type!='OPENING' GROUP BY supplier_id
+      ) tx ON tx.supplier_id=s.id
+      WHERE s.opening_payable_paisas + COALESCE(tx.net_delta,0)>0
+      ORDER BY balance_paisas DESC LIMIT 15
+    `).all();
+
+    const salesTrend = db.prepare(`
+      SELECT substr(sale_date,1,CASE WHEN julianday(?) - julianday(?) > 45 THEN 7 ELSE 10 END) AS period,
+        COUNT(*) AS bills, COALESCE(SUM(subtotal_paisas-discount_paisas),0) AS net_sales_paisas,
+        COALESCE(SUM(tax_paisas),0) AS tax_paisas, COALESCE(SUM(total_cogs_paisas),0) AS cogs_paisas
+      FROM sales WHERE sale_date BETWEEN ? AND ? GROUP BY period ORDER BY period
+    `).all(to, from, from, to);
+
+    const cashFlow = db.prepare(`
+      SELECT direction, payment_method, COUNT(*) AS entries, COALESCE(SUM(amount_paisas),0) AS total_paisas
+      FROM cashbook WHERE tx_date BETWEEN ? AND ?
+      GROUP BY direction, payment_method ORDER BY direction, total_paisas DESC
+    `).all(from, to);
+
+    const taxSummary = {
+      sales_tax_paisas: Number(salesSummary.taxes || 0),
+      purchase_tax_paisas: Number((db.prepare('SELECT COALESCE(SUM(tax_paisas),0) AS total FROM purchases WHERE purchase_date BETWEEN ? AND ?').get(from, to) as { total: number }).total || 0),
+    };
+
     res.json({
       salesByMed,
       salesByCashier,
@@ -3181,6 +3267,15 @@ export function createApiRouter(): express.Router {
       fastMoving: productMovement.filter((p) => Number(p.sold_base) > 0).slice(0, 10),
       slowMoving: [...productMovement].sort((a, b) => Number(a.sold_base) - Number(b.sold_base)).slice(0, 10),
       purchasesSummary,
+      financialPosition,
+      stockHealth,
+      expirySummary,
+      expiryBatches,
+      customerBalances,
+      supplierBalances,
+      salesTrend,
+      cashFlow,
+      taxSummary,
     });
   });
 
