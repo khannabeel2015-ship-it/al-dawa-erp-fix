@@ -475,6 +475,7 @@ export default function App() {
             <AccountsModules
               mode={activeNav}
               initialSubTab={activeSubTab}
+              isAdmin={user.roleName === 'Administrator'}
             />
           )}
 
