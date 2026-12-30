@@ -197,8 +197,18 @@ export function TransactionsModules({
     setShowNewPurchase(true);
   };
 
+  const addPurchaseLine = () => {
+    const medicine = medicines[0];
+    if (!medicine) return;
+    const newItem = createPurchaseEntryItem(medicine, getEnabledUnits(medicine).slice(-1)[0]);
+    const newIndex = purItems.length;
+    setPurItems((current) => [...current, newItem]);
+    selectPurchaseMedicine(newIndex, medicine, newItem);
+  };
+
   // Sales Return state
   const [retSaleId, setRetSaleId] = useState<string>('');
+  const [retInvoiceSearch, setRetInvoiceSearch] = useState('');
   const [retSaleData, setRetSaleData] = useState<Sale | null>(null);
   const [retQtys, setRetQtys] = useState<Record<number, string>>({});
   const [retReason, setRetReason] = useState('');
@@ -209,8 +219,13 @@ export function TransactionsModules({
   const [prBatchId, setPrBatchId] = useState('');
   const [prUnit, setPrUnit] = useState<SellingUnit>('BOX');
   const [prQty, setPrQty] = useState('1');
-  const [prRefundRupees, setPrRefundRupees] = useState('0');
   const [prReason, setPrReason] = useState('');
+  const availableReturnBatches = batches.filter((b) => b.qtyBase > 0 && (!prSupplierId || String(b.supplierId) === prSupplierId));
+  const selectedReturnBatch = availableReturnBatches.find((b) => String(b.id) === prBatchId) || availableReturnBatches[0];
+  const selectedReturnMedicine = selectedReturnBatch ? medicines.find((m) => m.id === selectedReturnBatch.medicineId) : undefined;
+  const returnUnitFactor = selectedReturnMedicine ? (prUnit === 'BOX' ? selectedReturnMedicine.boxToStrip * selectedReturnMedicine.stripToTablet : prUnit === 'STRIP' ? selectedReturnMedicine.stripToTablet : 1) : 1;
+  const purchaseReturnRefundPaisas = selectedReturnBatch ? Math.round(Math.max(0, Number(prQty) || 0) * returnUnitFactor * selectedReturnBatch.costPerBaseX100 / 100) : 0;
+  const filteredReturnSales = sales.filter((s) => `${s.invoiceNo} ${s.customerName} ${s.customerPhone}`.toLowerCase().includes(retInvoiceSearch.trim().toLowerCase()));
 
   const searchRef = useRef<HTMLInputElement>(null);
   const purchaseFormRef = useRef<HTMLFormElement>(null);
@@ -310,7 +325,7 @@ export function TransactionsModules({
     }
   }, [mode, initialSubTab]);
 
-  // Keyboard shortcuts: Ctrl+F search, Ctrl+N new purchase, Ctrl+S submit purchase, Esc close modal
+  // Keyboard shortcuts: Ctrl+F search, Ctrl+N new purchase, Ctrl+Enter add purchase line, Ctrl+S save purchase, Esc close modal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key.toLowerCase() === 'f') {
@@ -320,7 +335,7 @@ export function TransactionsModules({
       } else if (e.ctrlKey && e.key.toLowerCase() === 'n' && mode === 'purchases') {
         e.preventDefault();
         startNewPurchaseDraft();
-      } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
+      } else if (e.ctrlKey && e.key === 'Enter' && mode === 'purchases' && showNewPurchase) {\n        e.preventDefault();\n        addPurchaseLine();\n      } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
         e.preventDefault();
         purchaseFormRef.current?.requestSubmit();
       } else if (e.key === 'Escape') {
@@ -450,7 +465,7 @@ export function TransactionsModules({
           batchId: Number(prBatchId),
           unit: prUnit,
           qty: Number(prQty),
-          refundReceivedPaisas: toPaisas(prRefundRupees),
+          refundReceivedPaisas: purchaseReturnRefundPaisas,
           reason: prReason,
         }),
       });
@@ -630,7 +645,7 @@ export function TransactionsModules({
               <label className="block text-xs font-medium text-[#172B4D] mb-1">Supplier</label>
               <select
                 value={prSupplierId}
-                onChange={(e) => setPrSupplierId(e.target.value)}
+                onChange={(e) => { const id = e.target.value; setPrSupplierId(id); const first = batches.find((b) => b.qtyBase > 0 && String(b.supplierId) === id); if (first) { setPrBatchId(String(first.id)); const med = medicines.find((m) => m.id === first.medicineId); if (med) setPrUnit(getEnabledUnits(med).slice(-1)[0]); } else setPrBatchId(''); }}
                 className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
               >
                 {suppliers.map((s) => (
@@ -645,9 +660,7 @@ export function TransactionsModules({
                 onChange={(e) => { const batchId = e.target.value; setPrBatchId(batchId); const batch = batches.find((b) => String(b.id) === batchId); const med = medicines.find((m) => m.id === batch?.medicineId); if (med) setPrUnit(getEnabledUnits(med).slice(-1)[0]); }}
                 className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
               >
-                {batches
-                  .filter((b) => b.qtyBase > 0)
-                  .map((b) => (
+                {availableReturnBatches.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.medicineName} · {b.batchNumber} (Exp {b.expiryDate} · {b.qtyBase} tabs)
                     </option>
@@ -676,13 +689,8 @@ export function TransactionsModules({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#172B4D] mb-1">Cash Refund</label>
-                <input
-                  type="number"
-                  value={prRefundRupees}
-                  onChange={(e) => setPrRefundRupees(e.target.value)}
-                  className="w-full px-2 py-2 text-xs font-mono border border-[#E2E8F0] rounded"
-                />
+                <label className="block text-xs font-medium text-[#172B4D] mb-1">Estimated Refund (Rs.)</label>
+                <input type="text" readOnly value={(purchaseReturnRefundPaisas / 100).toFixed(2)} className="w-full px-2 py-2 text-xs font-mono bg-[#F8FAFC] border border-[#E2E8F0] rounded" />
               </div>
             </div>
             <div>
@@ -934,13 +942,15 @@ export function TransactionsModules({
           <form onSubmit={handleProcessSaleReturn} className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-4 space-y-3">
             <h2 className="text-sm font-bold text-[#172B4D]">Process Sale Return</h2>
             <div>
+              <label className="block text-xs font-medium text-[#172B4D] mb-1">Find Invoice / Customer</label>
+              <input value={retInvoiceSearch} onChange={(e) => setRetInvoiceSearch(e.target.value)} placeholder="Search invoice number or customer name" className="w-full mb-2 px-2.5 py-2 text-xs border border-[#E2E8F0] rounded" />
               <label className="block text-xs font-medium text-[#172B4D] mb-1">Original Invoice</label>
               <select
                 value={retSaleId}
                 onChange={(e) => void handleLoadReturnInvoice(e.target.value)}
                 className="w-full px-2.5 py-2 text-xs border border-[#E2E8F0] rounded bg-white"
               >
-                {sales.map((s) => (
+                {filteredReturnSales.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.invoiceNo} · {s.customerName} ({formatPkr(s.grandTotalPaisas)})
                   </option>
@@ -956,7 +966,8 @@ export function TransactionsModules({
                       <th className="text-left px-3 py-2">Medicine</th>
                       <th className="text-right px-2 py-2">Sold Tabs</th>
                       <th className="text-right px-2 py-2">Returned</th>
-                      <th className="text-right px-3 py-2">Return Qty (Tabs)</th>
+                      <th className="text-right px-2 py-2">Return Qty (Tabs)</th>
+                      <th className="text-right px-3 py-2">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0]">
@@ -977,6 +988,7 @@ export function TransactionsModules({
                               className="w-20 text-right px-2 py-1 font-mono border border-[#E2E8F0] rounded"
                             />
                           </td>
+                          <td className="px-3 py-2 text-right"><button type="button" disabled={avail <= 0} onClick={() => setRetQtys((current) => ({ ...current, [it.id]: String(avail) }))} className="text-[11px] font-semibold text-[#3978D5] disabled:text-[#94A3B8]">Return All</button></td>
                         </tr>
                       );
                     })}
@@ -1010,12 +1022,12 @@ export function TransactionsModules({
               </div>
             </div>
 
-            <button
-              type="submit"
-              className="w-full py-2 px-4 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
-            >
-              Confirm Sale Return &amp; Restore Stock
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <button type="button" onClick={() => setRetQtys(Object.fromEntries((retSaleData?.items || []).map((it) => [it.id, String(Math.max(0, it.qtyBase - it.returnedQtyBase))])))} className="px-3 py-2 text-xs font-semibold border border-[#BFDBFE] text-[#3978D5] rounded">Return All Available Items</button>
+              <button type="submit" className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer">
+              Confirm Partial Return
+              </button>
+            </div>
           </form>
 
           <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
@@ -1114,20 +1126,10 @@ export function TransactionsModules({
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      {
-                        const med = medicines[0];
-                        if (med) {
-                          const newItem = createPurchaseEntryItem(med, getEnabledUnits(med).slice(-1)[0]);
-                          const newIndex = purItems.length;
-                          setPurItems((current) => [...current, newItem]);
-                          selectPurchaseMedicine(newIndex, med, newItem);
-                        }
-                      }
-                    }
+                    onClick={addPurchaseLine}
                     className="text-[#3978D5] font-semibold cursor-pointer"
                   >
-                    + Add Line
+                    + Add Line (Ctrl+Enter)
                   </button>
                 </div>
                 {purItems.map((it, idx) => {
