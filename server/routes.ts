@@ -3008,6 +3008,33 @@ export function createApiRouter(): express.Router {
     res.status(201).json({ paymentRef: payRef });
   });
 
+  router.get('/suppliers/:id/payments', requirePerm('suppliers'), (req: AuthedRequest, res: Response) => {
+    const supplierId = Number(req.params.id);
+    const rows = getDb().prepare(`SELECT pp.payment_ref, pp.amount_paisas, pp.payment_method, pp.notes, cb.tx_date FROM purchase_payments pp
+      LEFT JOIN cashbook cb ON cb.tx_ref = ('CB-' || pp.payment_ref)
+      WHERE pp.supplier_id = ? AND pp.purchase_id IS NULL ORDER BY pp.created_at DESC`).all(supplierId) as Array<Record<string, unknown>>;
+    res.json(rows.map((r) => ({ paymentRef: String(r.payment_ref), amountPaisas: Number(r.amount_paisas), paymentMethod: String(r.payment_method) as 'CASH' | 'BANK', notes: String(r.notes || ''), paymentDate: String(r.tx_date || getBusinessDate()) })));
+  });
+
+  router.put('/suppliers/:id/payments/:paymentRef', requirePerm('suppliers'), (req: AuthedRequest, res: Response) => {
+    const supplierId = Number(req.params.id), paymentRef = String(req.params.paymentRef || '');
+    const { amountPaisas, paymentMethod, notes, paymentDate } = req.body as { amountPaisas?: number; paymentMethod?: 'CASH' | 'BANK'; notes?: string; paymentDate?: string };
+    const amount = Math.round(Number(amountPaisas || 0)), method = paymentMethod === 'BANK' ? 'BANK' : paymentMethod === 'CASH' ? 'CASH' : '';
+    const date = String(paymentDate || '');
+    if (!Number.isInteger(supplierId) || supplierId <= 0 || !paymentRef || amount <= 0 || !method || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) { res.status(400).json({ error: 'Enter a valid amount, payment method and date.' }); return; }
+    runInTransaction((tx) => {
+      const payment = tx.prepare('SELECT amount_paisas FROM purchase_payments WHERE payment_ref = ? AND supplier_id = ? AND purchase_id IS NULL').get(paymentRef, supplierId) as { amount_paisas: number } | undefined;
+      if (!payment) throw new Error('Standalone supplier payment not found. Purchase-bill payments cannot be edited here.');
+      const supplier = tx.prepare('SELECT name FROM suppliers WHERE id = ?').get(supplierId) as { name: string } | undefined;
+      if (!supplier) throw new Error('Supplier not found.');
+      tx.prepare('UPDATE purchase_payments SET amount_paisas = ?, payment_method = ?, notes = ? WHERE payment_ref = ? AND supplier_id = ? AND purchase_id IS NULL').run(amount, method, String(notes || ''), paymentRef, supplierId);
+      tx.prepare("UPDATE supplier_transactions SET debit_paisas = ?, notes = ? WHERE reference_type = 'PAYMENT' AND reference_id = ? AND supplier_id = ?").run(amount, String(notes || `Paid supplier (${method})`), paymentRef, supplierId);
+      tx.prepare("UPDATE cashbook SET tx_date = ?, amount_paisas = ?, payment_method = ?, description = ? WHERE tx_ref = ? AND reference_type = 'SUPPLIER_PAYMENT' AND reference_id = ?").run(date, amount, method, `Payment to ${supplier.name}`, `CB-${paymentRef}`, paymentRef);
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'EDIT_SUPPLIER_PAYMENT', 'supplier', supplierId, `Edited ${paymentRef}: Rs. ${(Number(payment.amount_paisas) / 100).toFixed(2)} to Rs. ${(amount / 100).toFixed(2)}; ${method}; ${date}`);
+    });
+    res.json({ ok: true });
+  });
+
   // --- EXPENSES & CASHBOOK ---
   router.get('/expenses', (req: AuthedRequest, res: Response) => {
     const db = getDb();
