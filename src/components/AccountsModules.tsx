@@ -11,6 +11,8 @@ interface AccountsModulesProps {
 
 const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Salaries', 'Internet', 'Maintenance', 'Transportation', 'Miscellaneous'];
 
+type StandaloneSupplierPayment = { paymentRef: string; amountPaisas: number; paymentMethod: 'CASH' | 'BANK'; notes: string; createdAt: string };
+
 export function AccountsModules({ mode, initialSubTab, isAdmin = false }: AccountsModulesProps) {
   const [custTab, setCustTab] = useState<'LIST' | 'LEDGER' | 'PAYMENT'>('LIST');
   const [suppTab, setSuppTab] = useState<'LIST' | 'LEDGER' | 'PAYMENT'>('LIST');
@@ -50,6 +52,8 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
   const [spAmount, setSpAmount] = useState('');
   const [spMethod, setSpMethod] = useState<'CASH' | 'BANK'>('CASH');
   const [spNotes, setSpNotes] = useState('');
+  const [supplierPayments, setSupplierPayments] = useState<StandaloneSupplierPayment[]>([]);
+  const [editingSupplierPayment, setEditingSupplierPayment] = useState<StandaloneSupplierPayment | null>(null);
 
   const [editingExp, setEditingExp] = useState<Expense | null>(null);
   const [expForm, setExpForm] = useState({
@@ -181,6 +185,15 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
     }
   }, [selectedSuppId]);
 
+  useEffect(() => {
+    if (!spSuppId || mode !== 'suppliers' || suppTab !== 'PAYMENT') { setSupplierPayments([]); return; }
+    let active = true;
+    apiFetch<StandaloneSupplierPayment[]>(`/api/suppliers/${spSuppId}/payments`)
+      .then((rows) => { if (active) setSupplierPayments(rows); })
+      .catch((error) => { if (active) setErr((error as Error).message); });
+    return () => { active = false; };
+  }, [spSuppId, mode, suppTab]);
+
   const handleSaveCustomer = async (e: FormEvent) => {
     e.preventDefault();
     setErr('');
@@ -255,14 +268,24 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
     e.preventDefault();
     setErr('');
     try {
-      const res = await apiFetch<{ paymentRef: string }>(`/api/suppliers/${spSuppId}/payments`, {
-        method: 'POST',
-        body: JSON.stringify({ amountPaisas: toPaisas(spAmount), paymentMethod: spMethod, notes: spNotes }),
-      });
-      setMsg(`Paid supplier (${res.paymentRef}) and updated cashbook & ledger.`);
+      const payload = { amountPaisas: toPaisas(spAmount), paymentMethod: spMethod, notes: spNotes };
+      if (editingSupplierPayment) {
+        await apiFetch(`/api/suppliers/${spSuppId}/payments/${encodeURIComponent(editingSupplierPayment.paymentRef)}`, {
+          method: 'PUT', body: JSON.stringify(payload),
+        });
+        setMsg(`Updated supplier payment ${editingSupplierPayment.paymentRef}; cashbook and supplier ledger were updated.`);
+        setEditingSupplierPayment(null);
+      } else {
+        const res = await apiFetch<{ paymentRef: string }>(`/api/suppliers/${spSuppId}/payments`, {
+          method: 'POST', body: JSON.stringify(payload),
+        });
+        setMsg(`Paid supplier (${res.paymentRef}) and updated cashbook & ledger.`);
+      }
       setSpAmount('');
       setSpNotes('');
       await loadAll();
+      const rows = await apiFetch<StandaloneSupplierPayment[]>(`/api/suppliers/${spSuppId}/payments`);
+      setSupplierPayments(rows);
     } catch (e2) {
       setErr((e2 as Error).message);
     }
@@ -809,8 +832,8 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <form onSubmit={handlePaySupplier} className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-3 h-fit">
             <div>
-              <h2 className="text-sm font-bold text-[#172B4D]">Pay Supplier</h2>
-              <p className="text-xs text-[#64748B]">Pay off distributor balances owed</p>
+              <h2 className="text-sm font-bold text-[#172B4D]">{editingSupplierPayment ? 'Edit Supplier Payment' : 'Pay Supplier'}</h2>
+              <p className="text-xs text-[#64748B]">{editingSupplierPayment ? `Editing ${editingSupplierPayment.paymentRef}` : 'Pay off distributor balances owed'}</p>
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">Supplier</label>
@@ -864,34 +887,36 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
               type="submit"
               className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
             >
-              Save Supplier Payment
+              {editingSupplierPayment ? 'Update Supplier Payment' : 'Save Supplier Payment'}
             </button>
+            {editingSupplierPayment && <button type="button" onClick={() => { setEditingSupplierPayment(null); setSpAmount(''); setSpNotes(''); }} className="w-full py-2 text-xs font-semibold border border-[#CBD5E1] rounded cursor-pointer">Cancel Edit</button>}
           </form>
 
           <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
             <div className="px-4 py-3 border-b border-[#E2E8F0]">
-              <h3 className="text-sm font-bold text-[#172B4D]">Supplier Due Summary</h3>
+              <h3 className="text-sm font-bold text-[#172B4D]">Standalone Supplier Payments</h3>
+              <p className="text-xs text-[#64748B]">Only payments made from this Pay Supplier screen can be edited. Purchase-bill payments are not changed here.</p>
             </div>
-            <table className="w-full text-xs">
-              <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
-                <tr>
-                  <th className="text-left px-4 py-2">Supplier</th>
-                  <th className="text-left px-3 py-2">Phone</th>
-                  <th className="text-right px-4 py-2">Supplier Due</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {suppliers.map((s) => (
-                  <tr key={s.id}>
-                    <td className="px-4 py-2.5 font-semibold text-[#172B4D]">{s.name}</td>
-                    <td className="px-3 py-2.5 font-mono text-[#64748B]">{s.phone}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold text-[#DC2626]">
-                      {formatPkr(s.currentPayablePaisas)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
+                  <tr><th className="text-left px-3 py-2">Date</th><th className="text-left px-3 py-2">Reference</th><th className="text-right px-3 py-2">Amount</th><th className="text-left px-3 py-2">Method</th><th className="text-left px-3 py-2">Notes</th><th className="px-3 py-2">Action</th></tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {supplierPayments.map((payment) => (
+                    <tr key={payment.paymentRef}>
+                      <td className="px-3 py-2 font-mono">{payment.createdAt.slice(0, 10)}</td>
+                      <td className="px-3 py-2 font-mono">{payment.paymentRef}</td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold">{formatPkr(payment.amountPaisas)}</td>
+                      <td className="px-3 py-2">{payment.paymentMethod}</td>
+                      <td className="px-3 py-2 text-[#64748B]">{payment.notes || '-'}</td>
+                      <td className="px-3 py-2 text-center"><button type="button" onClick={() => { setEditingSupplierPayment(payment); setSpAmount((payment.amountPaisas / 100).toFixed(2)); setSpMethod(payment.paymentMethod); setSpNotes(payment.notes); }} className="px-2.5 py-1 border border-[#CBD5E1] rounded text-[#172B4D] font-semibold cursor-pointer">Edit</button></td>
+                    </tr>
+                  ))}
+                  {supplierPayments.length === 0 && <tr><td colSpan={6} className="px-3 py-8 text-center text-[#64748B]">No standalone payments recorded for this supplier yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
