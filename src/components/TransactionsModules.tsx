@@ -197,6 +197,15 @@ export function TransactionsModules({
     setShowNewPurchase(true);
   };
 
+  const addPurchaseLine = () => {
+    const medicine = medicines[0];
+    if (!medicine) return;
+    const newItem = createPurchaseEntryItem(medicine, getEnabledUnits(medicine).slice(-1)[0]);
+    const newIndex = purItems.length;
+    setPurItems((current) => [...current, newItem]);
+    selectPurchaseMedicine(newIndex, medicine, newItem);
+  };
+
   // Sales Return state
   const [retSaleId, setRetSaleId] = useState<string>('');
   const [retSaleData, setRetSaleData] = useState<Sale | null>(null);
@@ -310,7 +319,7 @@ export function TransactionsModules({
     }
   }, [mode, initialSubTab]);
 
-  // Keyboard shortcuts: Ctrl+F search, Ctrl+N new purchase, Ctrl+S submit purchase, Esc close modal
+  // Keyboard shortcuts: Ctrl+F search, Ctrl+N new purchase, Ctrl+Enter add purchase line, Ctrl+S save purchase, Esc close modal
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key.toLowerCase() === 'f') {
@@ -320,7 +329,7 @@ export function TransactionsModules({
       } else if (e.ctrlKey && e.key.toLowerCase() === 'n' && mode === 'purchases') {
         e.preventDefault();
         startNewPurchaseDraft();
-      } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
+      } else if (e.ctrlKey && e.key === 'Enter' && mode === 'purchases' && showNewPurchase) {\n        e.preventDefault();\n        addPurchaseLine();\n      } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
         e.preventDefault();
         purchaseFormRef.current?.requestSubmit();
       } else if (e.key === 'Escape') {
@@ -1114,20 +1123,10 @@ export function TransactionsModules({
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      {
-                        const med = medicines[0];
-                        if (med) {
-                          const newItem = createPurchaseEntryItem(med, getEnabledUnits(med).slice(-1)[0]);
-                          const newIndex = purItems.length;
-                          setPurItems((current) => [...current, newItem]);
-                          selectPurchaseMedicine(newIndex, med, newItem);
-                        }
-                      }
-                    }
+                    onClick={addPurchaseLine}
                     className="text-[#3978D5] font-semibold cursor-pointer"
                   >
-                    + Add Line
+                    + Add Line (Ctrl+Enter)
                   </button>
                 </div>
                 {purItems.map((it, idx) => {
