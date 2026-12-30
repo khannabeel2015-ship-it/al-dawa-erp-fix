@@ -601,12 +601,20 @@ export function createApiRouter(): express.Router {
                 COALESCE(c.name, 'General') as category_name,
                 COALESCE(mf.name, '-') as manufacturer_name,
                 COALESCE(s.name, '-') as default_supplier_name,
-                COALESCE((SELECT SUM(b.qty_base) FROM medicine_batches b WHERE b.medicine_id = m.id AND b.status = 'ACTIVE' AND b.expiry_date >= ?), 0) as total_stock_base,
-                (SELECT MIN(b.expiry_date) FROM medicine_batches b WHERE b.medicine_id = m.id AND b.status = 'ACTIVE' AND b.qty_base > 0 AND b.expiry_date >= ?) as nearest_expiry
+                COALESCE(bs.total_stock_base, 0) as total_stock_base,
+                bs.nearest_expiry as nearest_expiry
          FROM medicines m
          LEFT JOIN medicine_categories c ON m.category_id = c.id
          LEFT JOIN manufacturers mf ON m.manufacturer_id = mf.id
          LEFT JOIN suppliers s ON m.default_supplier_id = s.id
+         LEFT JOIN (
+           SELECT medicine_id,
+                  SUM(CASE WHEN expiry_date >= ? THEN qty_base ELSE 0 END) as total_stock_base,
+                  MIN(CASE WHEN qty_base > 0 AND expiry_date >= ? THEN expiry_date END) as nearest_expiry
+           FROM medicine_batches
+           WHERE status = 'ACTIVE'
+           GROUP BY medicine_id
+         ) bs ON bs.medicine_id = m.id
          WHERE ${where}
          ORDER BY m.name ASC${limitSql}`
       )
@@ -2965,6 +2973,40 @@ export function createApiRouter(): express.Router {
     res.json(ledger);
   });
 
+  router.get('/suppliers/:id/payments', (req: AuthedRequest, res: Response) => {
+    const supplierId = Number(req.params.id);
+    const rows = getDb().prepare(
+      `SELECT pp.payment_ref, pp.amount_paisas, pp.payment_method, pp.notes, pp.created_at
+       FROM purchase_payments pp
+       WHERE pp.supplier_id = ? AND pp.purchase_id IS NULL
+       ORDER BY pp.id DESC LIMIT 100`
+    ).all(supplierId) as Array<Record<string, unknown>>;
+    res.json(rows.map((row) => ({
+      paymentRef: String(row.payment_ref), amountPaisas: Number(row.amount_paisas),
+      paymentMethod: String(row.payment_method), notes: String(row.notes || ''), createdAt: String(row.created_at),
+    })));
+  });
+
+  router.put('/suppliers/:id/payments/:paymentRef', requirePerm('suppliers'), (req: AuthedRequest, res: Response) => {
+    const supplierId = Number(req.params.id);
+    const paymentRef = String(req.params.paymentRef || '');
+    const amountPaisas = Math.round(Number(req.body.amountPaisas || 0));
+    const paymentMethod = String(req.body.paymentMethod || 'CASH');
+    const notes = String(req.body.notes || '');
+    if (!Number.isSafeInteger(amountPaisas) || amountPaisas <= 0) { res.status(400).json({ error: 'Payment amount must be greater than zero.' }); return; }
+    if (paymentMethod !== 'CASH' && paymentMethod !== 'BANK') { res.status(400).json({ error: 'Payment method must be Cash or Bank Transfer.' }); return; }
+    runInTransaction((tx) => {
+      const payment = tx.prepare('SELECT payment_ref FROM purchase_payments WHERE payment_ref = ? AND supplier_id = ? AND purchase_id IS NULL').get(paymentRef, supplierId) as { payment_ref: string } | undefined;
+      if (!payment) throw new Error('Standalone supplier payment not found. Purchase bill payments cannot be edited here.');
+      const supplier = tx.prepare('SELECT name FROM suppliers WHERE id = ?').get(supplierId) as { name: string } | undefined;
+      if (!supplier) throw new Error('Supplier not found.');
+      tx.prepare('UPDATE purchase_payments SET amount_paisas = ?, payment_method = ?, notes = ? WHERE payment_ref = ? AND supplier_id = ? AND purchase_id IS NULL').run(amountPaisas, paymentMethod, notes, paymentRef, supplierId);
+      tx.prepare("UPDATE supplier_transactions SET debit_paisas = ?, notes = ? WHERE supplier_id = ? AND reference_type = 'PAYMENT' AND reference_id = ? AND tx_type = 'PAYMENT'").run(amountPaisas, notes || `Paid supplier (${paymentMethod})`, supplierId, paymentRef);
+      tx.prepare("UPDATE cashbook SET amount_paisas = ?, payment_method = ?, description = ? WHERE reference_type = 'SUPPLIER_PAYMENT' AND reference_id = ? AND tx_type = 'SUPPLIER_PAYMENT' AND direction = 'OUT'").run(amountPaisas, paymentMethod, `Payment to ${supplier.name}`, paymentRef);
+      writeAuditLog(tx, req.user!.id, req.user!.username, 'EDIT_SUPPLIER_PAYMENT', 'supplier', supplierId, `Edited standalone payment ${paymentRef} to Rs. ${(amountPaisas / 100).toFixed(2)} (${paymentMethod})`);
+    });
+    res.json({ ok: true });
+  });
   router.post('/suppliers/:id/payments', requirePerm('suppliers'), (req: AuthedRequest, res: Response) => {
     const supplierId = Number(req.params.id);
     const { amountPaisas, paymentMethod, notes } = req.body as {
