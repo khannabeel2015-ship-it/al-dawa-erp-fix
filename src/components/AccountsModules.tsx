@@ -188,9 +188,9 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
     }
   }, [selectedSuppId]);
   useEffect(() => {
-    if (selectedSuppId) void apiFetch<Array<{ paymentRef: string; amountPaisas: number; paymentMethod: 'CASH' | 'BANK'; notes: string; paymentDate: string }>>(`/api/suppliers/${selectedSuppId}/payments`).then(setSupplierPayments);
+    if (spSuppId) void apiFetch<Array<{ paymentRef: string; amountPaisas: number; paymentMethod: 'CASH' | 'BANK'; notes: string; paymentDate: string }>>(`/api/suppliers/${spSuppId}/payments`).then(setSupplierPayments);
     else setSupplierPayments([]);
-  }, [selectedSuppId]);
+  }, [spSuppId]);
 
   const handleSaveCustomer = async (e: FormEvent) => {
     e.preventDefault();
