@@ -924,7 +924,7 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {supplierPayments.map((p) => <tr key={p.paymentRef}>
                     <td className="px-2 py-2">{p.paymentDate}</td><td className="px-2 py-2 font-mono">{p.paymentRef}</td><td className="px-2 py-2 text-right font-mono">{formatPkr(p.amountPaisas)}</td><td className="px-2 py-2">{p.paymentMethod}</td><td className="px-2 py-2">{p.notes || '-'}</td>
-                    <td className="px-2 py-2 text-right"><button type="button" onClick={() => { setEditingSupplierPaymentRef(p.paymentRef); setSpAmount((p.amountPaisas / 100).toFixed(2)); setSpMethod(p.paymentMethod); setSpNotes(p.notes); setSpDate(p.paymentDate); }} className="text-[#3978D5] font-semibold hover:underline">Edit</button></td>
+                    <td className="px-2 py-2 text-right"><button type="button" onClick={() => { setSpSuppId(selectedSuppId); setEditingSupplierPaymentRef(p.paymentRef); setSpAmount((p.amountPaisas / 100).toFixed(2)); setSpMethod(p.paymentMethod); setSpNotes(p.notes); setSpDate(p.paymentDate); }} className="text-[#3978D5] font-semibold hover:underline">Edit</button></td>
                   </tr>)}
                   {supplierPayments.length === 0 && <tr><td colSpan={6} className="px-2 py-4 text-center text-[#94A3B8]">No standalone payments for this supplier.</td></tr>}
                 </tbody>
