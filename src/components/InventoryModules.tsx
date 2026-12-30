@@ -54,6 +54,8 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
   const [manufacturers, setManufacturers] = useState<Manufacturer[]>(() => mode === 'medicines' ? medicineCatalogueCache?.manufacturers ?? [] : []);
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => mode === 'medicines' ? medicineCatalogueCache?.suppliers ?? [] : []);
   const [query, setQuery] = useState('');
+  const [cataloguePage, setCataloguePage] = useState(1);
+  const cataloguePageSize = 50;
   const [stockFilter, setStockFilter] = useState<'ALL' | 'LOW' | 'OUT'>('ALL');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -579,6 +581,11 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
     });
   }, [medicines, query, mode, stockTab, stockFilter]);
 
+  const cataloguePageCount = Math.max(1, Math.ceil(filteredMeds.length / cataloguePageSize));
+  const visibleMeds = filteredMeds.slice((cataloguePage - 1) * cataloguePageSize, cataloguePage * cataloguePageSize);
+
+  useEffect(() => { setCataloguePage(1); }, [query, mode, stockFilter, stockTab]);
+
   const inactiveMedicineCount = medicines.filter((m) => m.status === 'INACTIVE').length;
   const pricedInactiveMedicineCount = medicines.filter((m) => {
     if (m.status !== 'INACTIVE') return false;
@@ -743,7 +750,7 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
-                {filteredMeds.map((m) => {
+                {visibleMeds.map((m) => {
                   const isLow = m.totalStockBase <= m.minStockBase;
                   return (
                     <tr key={m.id} className="hover:bg-[#F3F5F9]/60">
@@ -802,6 +809,14 @@ export function InventoryModules({ mode, initialSubTab, settings }: InventoryMod
                 })}
               </tbody>
             </table>
+          </div>
+          <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-t border-[#E2E8F0] text-xs text-[#64748B]">
+            <span>Showing {filteredMeds.length === 0 ? 0 : (cataloguePage - 1) * cataloguePageSize + 1}–{Math.min(cataloguePage * cataloguePageSize, filteredMeds.length)} of {filteredMeds.length} medicines</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={cataloguePage <= 1} onClick={() => setCataloguePage((p) => Math.max(1, p - 1))} className="px-3 py-1 border border-[#E2E8F0] rounded disabled:opacity-40">Previous</button>
+              <span>Page {cataloguePage} / {cataloguePageCount}</span>
+              <button type="button" disabled={cataloguePage >= cataloguePageCount} onClick={() => setCataloguePage((p) => Math.min(cataloguePageCount, p + 1))} className="px-3 py-1 border border-[#E2E8F0] rounded disabled:opacity-40">Next</button>
+            </div>
           </div>
         </div>
       )}
