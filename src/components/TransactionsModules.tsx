@@ -219,7 +219,6 @@ export function TransactionsModules({
   const [prBatchId, setPrBatchId] = useState('');
   const [prUnit, setPrUnit] = useState<SellingUnit>('BOX');
   const [prQty, setPrQty] = useState('1');
-  const [prRefundRupees, setPrRefundRupees] = useState('0');
   const [prReason, setPrReason] = useState('');
   const availableReturnBatches = batches.filter((b) => b.qtyBase > 0 && (!prSupplierId || String(b.supplierId) === prSupplierId));
   const selectedReturnBatch = availableReturnBatches.find((b) => String(b.id) === prBatchId) || availableReturnBatches[0];
