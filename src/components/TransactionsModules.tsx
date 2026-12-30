@@ -175,6 +175,28 @@ export function TransactionsModules({
       });
   };
 
+  const startNewPurchaseDraft = () => {
+    setErr('');
+    setMsg('');
+    setPurSuppInv('');
+    setPurDate(getBusinessDateString());
+    setPurPayMethod('CASH');
+    setPurPaidRupees('');
+    setPur236HRupees('0');
+    setPurchaseMedicineSearch({});
+    setPurchaseSearchOpen(null);
+    if (medicines.length > 0) {
+      const medicine = medicines[0];
+      const unit = getEnabledUnits(medicine).slice(-1)[0];
+      const initialItem = { ...createPurchaseEntryItem(medicine, unit), qty: '5' };
+      setPurItems([initialItem]);
+      selectPurchaseMedicine(0, medicine, initialItem);
+    } else {
+      setPurItems([]);
+    }
+    setShowNewPurchase(true);
+  };
+
   // Sales Return state
   const [retSaleId, setRetSaleId] = useState<string>('');
   const [retSaleData, setRetSaleData] = useState<Sale | null>(null);
@@ -273,7 +295,7 @@ export function TransactionsModules({
     if (mode === 'purchases') {
       if (initialSubTab === 'NEW') {
         setPurchaseTab('LIST');
-        setShowNewPurchase(true);
+        startNewPurchaseDraft();
       } else if (initialSubTab === 'RETURNS') {
         setPurchaseTab('RETURNS');
       } else {
@@ -297,7 +319,7 @@ export function TransactionsModules({
         searchRef.current?.select();
       } else if (e.ctrlKey && e.key.toLowerCase() === 'n' && mode === 'purchases') {
         e.preventDefault();
-        setShowNewPurchase(true);
+        startNewPurchaseDraft();
       } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
         e.preventDefault();
         purchaseFormRef.current?.requestSubmit();
@@ -349,6 +371,14 @@ export function TransactionsModules({
         body: JSON.stringify(payload),
       });
       setMsg(`Saved purchase ${res.purchaseNo} and updated stock & supplier balance.`);
+      setPurSuppInv('');
+      setPurDate(getBusinessDateString());
+      setPurPayMethod('CASH');
+      setPurPaidRupees('');
+      setPur236HRupees('0');
+      setPurItems([]);
+      setPurchaseMedicineSearch({});
+      setPurchaseSearchOpen(null);
       setShowNewPurchase(false);
       await loadData();
     } catch (e2) {
@@ -537,7 +567,7 @@ export function TransactionsModules({
               </div>
               <button
                 type="button"
-                onClick={() => setShowNewPurchase(true)}
+                onClick={startNewPurchaseDraft}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
