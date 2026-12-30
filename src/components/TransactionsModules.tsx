@@ -335,7 +335,10 @@ export function TransactionsModules({
       } else if (e.ctrlKey && e.key.toLowerCase() === 'n' && mode === 'purchases') {
         e.preventDefault();
         startNewPurchaseDraft();
-      } else if (e.ctrlKey && e.key === 'Enter' && mode === 'purchases' && showNewPurchase) {\n        e.preventDefault();\n        addPurchaseLine();\n      } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
+      } else if (e.ctrlKey && e.key === 'Enter' && mode === 'purchases' && showNewPurchase) {
+        e.preventDefault();
+        addPurchaseLine();
+      } else if (e.ctrlKey && e.key.toLowerCase() === 's' && showNewPurchase) {
         e.preventDefault();
         purchaseFormRef.current?.requestSubmit();
       } else if (e.key === 'Escape') {
