@@ -50,6 +50,9 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
   const [spAmount, setSpAmount] = useState('');
   const [spMethod, setSpMethod] = useState<'CASH' | 'BANK'>('CASH');
   const [spNotes, setSpNotes] = useState('');
+  const [supplierPayments, setSupplierPayments] = useState<Array<{ paymentRef: string; amountPaisas: number; paymentMethod: 'CASH' | 'BANK'; notes: string; paymentDate: string }>>([]);
+  const [editingSupplierPaymentRef, setEditingSupplierPaymentRef] = useState('');
+  const [spDate, setSpDate] = useState(getBusinessDateString());
 
   const [editingExp, setEditingExp] = useState<Expense | null>(null);
   const [expForm, setExpForm] = useState({
@@ -120,6 +123,10 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
       const sl = await apiFetch<LedgerTransaction[]>(`/api/suppliers/${activeSuppId}/ledger`);
       setSuppLedger(sl);
     }
+    if (activeSuppId) {
+      const payments = await apiFetch<Array<{ paymentRef: string; amountPaisas: number; paymentMethod: 'CASH' | 'BANK'; notes: string; paymentDate: string }>>(`/api/suppliers/${activeSuppId}/payments`);
+      setSupplierPayments(payments);
+    }
   };
 
   useEffect(() => {
@@ -179,6 +186,10 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
     if (selectedSuppId) {
       void apiFetch<LedgerTransaction[]>(`/api/suppliers/${selectedSuppId}/ledger`).then(setSuppLedger);
     }
+  }, [selectedSuppId]);
+  useEffect(() => {
+    if (selectedSuppId) void apiFetch<Array<{ paymentRef: string; amountPaisas: number; paymentMethod: 'CASH' | 'BANK'; notes: string; paymentDate: string }>>(`/api/suppliers/${selectedSuppId}/payments`).then(setSupplierPayments);
+    else setSupplierPayments([]);
   }, [selectedSuppId]);
 
   const handleSaveCustomer = async (e: FormEvent) => {
@@ -266,6 +277,16 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
     } catch (e2) {
       setErr((e2 as Error).message);
     }
+  };
+
+  const handleEditSupplierPayment = async (e: FormEvent) => {
+    e.preventDefault(); setErr('');
+    try {
+      await apiFetch(`/api/suppliers/${spSuppId}/payments/${editingSupplierPaymentRef}`, { method: 'PUT', body: JSON.stringify({ amountPaisas: toPaisas(spAmount), paymentMethod: spMethod, notes: spNotes, paymentDate: spDate }) });
+      setMsg(`Updated supplier payment ${editingSupplierPaymentRef}; supplier due and cashbook were updated.`);
+      setEditingSupplierPaymentRef(''); setSpAmount(''); setSpNotes(''); setSpDate(getBusinessDateString());
+      await loadAll();
+    } catch (e2) { setErr((e2 as Error).message); }
   };
 
   const handleSaveExpense = async (e: FormEvent) => {
@@ -807,9 +828,9 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
 
       {mode === 'suppliers' && suppTab === 'PAYMENT' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <form onSubmit={handlePaySupplier} className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-3 h-fit">
+          <form onSubmit={editingSupplierPaymentRef ? handleEditSupplierPayment : handlePaySupplier} className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-3 h-fit">
             <div>
-              <h2 className="text-sm font-bold text-[#172B4D]">Pay Supplier</h2>
+              <h2 className="text-sm font-bold text-[#172B4D]">{editingSupplierPaymentRef ? "Edit Supplier Payment" : "Pay Supplier"}</h2>
               <p className="text-xs text-[#64748B]">Pay off distributor balances owed</p>
             </div>
             <div>
@@ -860,17 +881,21 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
                 className="w-full px-3 py-2 text-xs border border-[#E2E8F0] rounded"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Payment Date</label>
+              <input type="date" required value={spDate} onChange={(e) => setSpDate(e.target.value)} className="w-full px-3 py-2 text-xs border border-[#E2E8F0] rounded" />
+            </div>
             <button
               type="submit"
               className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded cursor-pointer"
             >
-              Save Supplier Payment
+              {editingSupplierPaymentRef ? "Update Supplier Payment" : "Save Supplier Payment"}
             </button>
           </form>
 
           <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
             <div className="px-4 py-3 border-b border-[#E2E8F0]">
-              <h3 className="text-sm font-bold text-[#172B4D]">Supplier Due Summary</h3>
+              <h3 className="text-sm font-bold text-[#172B4D]">Supplier Due Summary</h3><p className="text-[11px] text-[#64748B] mt-1">Select a payment below to edit it.</p>
             </div>
             <table className="w-full text-xs">
               <thead className="bg-[#F3F5F9] text-[#64748B] border-b border-[#E2E8F0]">
@@ -892,6 +917,19 @@ export function AccountsModules({ mode, initialSubTab, isAdmin = false }: Accoun
                 ))}
               </tbody>
             </table>
+            <div className="px-4 py-3 border-t border-[#E2E8F0]">
+              <h4 className="text-xs font-bold text-[#172B4D] mb-2">Supplier Payment History</h4>
+              <div className="overflow-x-auto"><table className="w-full text-xs">
+                <thead className="bg-[#F3F5F9] text-[#64748B]"><tr><th className="text-left px-2 py-2">Date</th><th className="text-left px-2 py-2">Reference</th><th className="text-right px-2 py-2">Amount</th><th className="text-left px-2 py-2">Method</th><th className="text-left px-2 py-2">Notes</th><th className="text-right px-2 py-2">Action</th></tr></thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {supplierPayments.map((p) => <tr key={p.paymentRef}>
+                    <td className="px-2 py-2">{p.paymentDate}</td><td className="px-2 py-2 font-mono">{p.paymentRef}</td><td className="px-2 py-2 text-right font-mono">{formatPkr(p.amountPaisas)}</td><td className="px-2 py-2">{p.paymentMethod}</td><td className="px-2 py-2">{p.notes || '-'}</td>
+                    <td className="px-2 py-2 text-right"><button type="button" onClick={() => { setEditingSupplierPaymentRef(p.paymentRef); setSpAmount((p.amountPaisas / 100).toFixed(2)); setSpMethod(p.paymentMethod); setSpNotes(p.notes); setSpDate(p.paymentDate); }} className="text-[#3978D5] font-semibold hover:underline">Edit</button></td>
+                  </tr>)}
+                  {supplierPayments.length === 0 && <tr><td colSpan={6} className="px-2 py-4 text-center text-[#94A3B8]">No standalone payments for this supplier.</td></tr>}
+                </tbody>
+              </table></div>
+            </div>
           </div>
         </div>
       )}
