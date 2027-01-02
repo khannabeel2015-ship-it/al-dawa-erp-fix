@@ -14,6 +14,7 @@ import {
 } from './db.ts';
 import type { AppSettings, PaymentMethod, PermissionKey, SellingUnit } from '../src/types.ts';
 import { getBusinessDate, shiftBusinessDate } from './business-date.ts';
+import { findOpenDailySession } from './daily-session.ts';
 import { calculatePurchaseLineAmounts } from './purchase-pricing.ts';
 import { calculateProfitSummary } from './financial-metrics.ts';
 
@@ -3187,7 +3188,7 @@ export function createApiRouter(): express.Router {
         const control = tx.prepare('SELECT reset_at FROM cash_balance_control WHERE id = 1').get() as { reset_at: string | null } | undefined;
         if (!control) throw new Error('Cash balance control is not initialized. Restart the app and try again.');
         if (control.reset_at) throw new Error('The one-time CIH reset has already been used.');
-        const openSession = tx.prepare("SELECT id FROM daily_sessions WHERE status = 'OPEN' LIMIT 1").get();
+        const openSession = findOpenDailySession(tx, getBusinessDate());
         if (openSession) throw new Error('Close the currently open business day before resetting CIH.');
         const now = new Date().toISOString();
         tx.prepare(
@@ -3218,7 +3219,7 @@ export function createApiRouter(): express.Router {
           { reset_at: string | null; opening_balance_set_at: string | null } | undefined;
         if (!control?.reset_at) throw new Error('Reset CIH to zero first.');
         if (control.opening_balance_set_at) throw new Error('The one-time opening cash balance has already been entered.');
-        const openSession = tx.prepare("SELECT id FROM daily_sessions WHERE status = 'OPEN' LIMIT 1").get();
+        const openSession = findOpenDailySession(tx, getBusinessDate());
         if (openSession) throw new Error('Enter the opening cash balance before opening the business day.');
         const now = new Date().toISOString();
         const date = getBusinessDate();
