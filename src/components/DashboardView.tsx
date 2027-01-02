@@ -62,58 +62,39 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
 
   return (
     <div className="space-y-5">
-      {/* Filter Toolbar */}
-      <div className="bg-white border border-[#E2E8F0] rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold text-[#172B4D]">Pharmacy Business Summary</h2>
-          <p className="text-xs text-[#64748B]">Live sales, profit, dues, and stock health from your local database</p>
+      {/* Executive dashboard header and period controls */}
+      <section className="relative overflow-hidden rounded-2xl bg-[#10233F] p-5 md:p-6 text-white shadow-sm">
+        <div className="pointer-events-none absolute -right-12 -top-20 h-64 w-64 rounded-full border border-white/10" />
+        <div className="pointer-events-none absolute right-8 -top-12 h-40 w-40 rounded-full border border-white/10" />
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-[#9DBCE5]"><span className="h-1.5 w-1.5 rounded-full bg-[#55D6A5]" /> AL-DAWA MEDICOS · MANAGEMENT OVERVIEW</div>
+            <h2 className="mt-2 text-2xl font-bold tracking-tight">Business Dashboard</h2>
+            <p className="mt-1 max-w-xl text-xs text-[#C3D2E5]">A live view of your pharmacy’s sales, profitability, cash position and inventory health.</p>
+          </div>
+          <button type="button" onClick={() => onNavigate('pos')} className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-xs font-bold text-[#17365D] shadow-sm transition hover:bg-[#EAF2FC]">
+            New Sale (F2) <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-[#F3F5F9] rounded border border-[#E2E8F0]">
+        <div className="relative mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-white/10 p-1">
             {(['today', 'yesterday', 'week', 'month', 'custom'] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPreset(p)}
-                className={`px-3 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                  preset === p ? 'bg-white text-[#172B4D] shadow-sm border border-[#E2E8F0]' : 'text-[#64748B] hover:text-[#172B4D]'
-                }`}
-              >
+              <button key={p} type="button" onClick={() => setPreset(p)} className={`rounded-md px-3 py-1.5 text-[11px] font-semibold capitalize transition-colors ${preset === p ? 'bg-white text-[#17365D] shadow-sm' : 'text-[#D2DEED] hover:bg-white/10'}`}>
                 {p === 'today' ? 'Today' : p === 'yesterday' ? 'Yesterday' : p === 'week' ? 'This Week' : p === 'month' ? 'This Month' : 'Custom'}
               </button>
             ))}
           </div>
-
           {preset === 'custom' && (
-            <div className="flex items-center gap-1.5 text-xs">
-              <Calendar className="w-3.5 h-3.5 text-[#64748B]" />
-              <input
-                type="date"
-                value={customFrom}
-                onChange={(e) => setCustomFrom(e.target.value)}
-                className="px-2 py-1 border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
-              />
-              <span className="text-[#64748B]">to</span>
-              <input
-                type="date"
-                value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
-                className="px-2 py-1 border border-[#E2E8F0] rounded bg-white text-[#172B4D]"
-              />
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs">
+              <Calendar className="h-3.5 w-3.5 text-[#B9CBE2]" />
+              <input aria-label="Dashboard start date" type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="rounded bg-white px-2 py-1 text-[#172B4D]" />
+              <span className="text-[#C3D2E5]">to</span>
+              <input aria-label="Dashboard end date" type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="rounded bg-white px-2 py-1 text-[#172B4D]" />
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => onNavigate('pos')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#3978D5] hover:bg-[#2D63B5] rounded transition-colors cursor-pointer whitespace-nowrap"
-          >
-            New Sale (F2)
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="text-[10px] font-medium text-[#B9CBE2]">{loading ? 'Updating figures…' : loadError ? 'Last available figures' : 'Live figures · Local database'}</div>
         </div>
-      </div>
+      </section>
 
       {loadError && (
         <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -123,18 +104,18 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
 
       {/* 8 Financial KPIs */}
       {loading && !data ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="bg-white border border-[#E2E8F0] rounded-lg p-4 h-24 animate-pulse" />
+            <div key={i} className="h-28 animate-pulse rounded-xl border border-[#DCE5F0] bg-white p-4" />
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           {kpis.map((k) => (
-            <div key={k.label} className="bg-white border border-[#E2E8F0] rounded-lg p-4">
-              <div className="text-xs font-medium text-[#64748B]">{k.label}</div>
-              <div className={`text-xl font-bold mt-1.5 tabular-nums ${k.tone}`}>{k.value}</div>
-              <div className="text-[11px] text-[#64748B] mt-1">{k.sub}</div>
+            <div key={k.label} className="rounded-xl border border-[#DCE5F0] bg-white p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#B9CDE6] hover:shadow-md">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-[#718198]">{k.label}</div>
+              <div className={`mt-2 text-xl font-bold tracking-tight tabular-nums ${k.tone}`}>{k.value}</div>
+              <div className="mt-1 text-[10px] text-[#8492A6]">{k.sub}</div>
             </div>
           ))}
         </div>
@@ -146,7 +127,7 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
           <button
             type="button"
             onClick={() => onNavigate('medicines')}
-            className="bg-white border border-[#E2E8F0] hover:border-[#3978D5] rounded-lg p-4 text-left transition-colors cursor-pointer"
+            className="group rounded-xl border border-[#DCE5F0] bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#3978D5] hover:shadow-md cursor-pointer"
           >
             <div className="text-xs text-[#64748B]">Total Medicines</div>
             <div className="text-lg font-bold text-[#172B4D] mt-1 tabular-nums">{data.totalMedicines}</div>
@@ -158,7 +139,7 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
           <button
             type="button"
             onClick={() => onNavigate('stock', 'STOCK')}
-            className="bg-white border border-[#E2E8F0] hover:border-[#D97706] rounded-lg p-4 text-left transition-colors cursor-pointer"
+            className="group rounded-xl border border-[#DCE5F0] bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#D97706] hover:shadow-md cursor-pointer"
           >
             <div className="text-xs text-[#64748B]">Low-Stock Medicines</div>
             <div className="text-lg font-bold text-[#D97706] mt-1 tabular-nums">{data.lowStockCount}</div>
@@ -180,7 +161,7 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
           <button
             type="button"
             onClick={() => onNavigate('stock', 'STOCK')}
-            className="bg-white border border-[#E2E8F0] hover:border-[#DC2626] rounded-lg p-4 text-left transition-colors cursor-pointer"
+            className="group rounded-xl border border-[#DCE5F0] bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#DC2626] hover:shadow-md cursor-pointer"
           >
             <div className="text-xs text-[#64748B]">Out-of-Stock Medicines</div>
             <div className="text-lg font-bold text-[#DC2626] mt-1 tabular-nums">{data.outOfStockCount}</div>
@@ -192,7 +173,7 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
       {/* Charts Row */}
       {data && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg p-4">
+          <div className="lg:col-span-6 rounded-xl border border-[#DCE5F0] bg-white p-4 shadow-sm">
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-sm font-semibold text-[#172B4D]">Sales Performance (Last 7 Days)</h3>
@@ -291,7 +272,7 @@ export function DashboardView({ onNavigate, onInspectSale }: DashboardViewProps)
       {/* Recent Sales & Recent Purchases */}
       {data && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-6 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+          <div className="lg:col-span-6 overflow-hidden rounded-xl border border-[#DCE5F0] bg-white shadow-sm">
             <div className="px-4 py-3 border-b border-[#E2E8F0] flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[#172B4D]">Recent Sales</h3>
               <button
