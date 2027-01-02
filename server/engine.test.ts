@@ -622,3 +622,34 @@ test('Business reset preserves the medicine catalogue exactly and clears operati
     resetDbInstanceForTesting();
   }
 });
+
+import { findOpenDailySession } from './daily-session.ts';
+
+test('CIH setup only blocks an OPEN session for the current business date', () => {
+  const calls: Array<{ sql: string; params: unknown[] }> = [];
+  const fakeDb = {
+    prepare(sql: string) {
+      return {
+        get(...params: unknown[]) {
+          calls.push({ sql, params });
+          return undefined;
+        },
+      };
+    },
+  } as unknown as Pick<import('./db.ts').DbLike, 'prepare'>;
+
+  assert.equal(findOpenDailySession(fakeDb, '2027-01-02'), undefined);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /business_date\s*=\s*\?/);
+  assert.match(calls[0].sql, /status\s*=\s*'OPEN'/);
+  assert.deepEqual(calls[0].params, ['2027-01-02']);
+});
+
+test('CIH setup detects an OPEN session for the current business date', () => {
+  const fakeDb = {
+    prepare() {
+      return { get() { return { id: 42 }; } };
+    },
+  } as unknown as Pick<import('./db.ts').DbLike, 'prepare'>;
+  assert.deepEqual(findOpenDailySession(fakeDb, '2027-01-02'), { id: 42 });
+});
